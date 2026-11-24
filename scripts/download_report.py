@@ -41,12 +41,16 @@ REPORT_PROFILES: Dict[str, Dict[str, Any]] = {
                 "keywords": ["年度报告", "年报"],
             },
             "半年报": {
-                "cninfo": "category_sjdbg_szsh",
+                # 半年度报告；sjdbg 实际是三季报，勿混用
+                "cninfo": "category_bndbg_szsh",
                 "keywords": ["半年度报告", "半年报", "中期报告"],
             },
             "季报": {
-                "cninfo": "category_yjdbg_szsh",
+                # 一季报 + 三季报（分号分隔，巨潮支持多分类）
+                "cninfo": "category_yjdbg_szsh;category_sjdbg_szsh",
                 "keywords": ["季度报告", "季报", "第一季度报告", "第三季度报告"],
+                # 同年可有一季/三季两份，不能按年去重
+                "dedupe": "by_id",
             },
         },
         "default_category": "年报",
@@ -302,7 +306,8 @@ class BaseSpider:
                     filtered.append(a)
             items = filtered
 
-        if profile.get("dedupe") == "by_year":
+        dedupe = category_cfg.get("dedupe") or profile.get("dedupe")
+        if dedupe == "by_year":
 
             def _title_priority(title: str) -> int:
                 if "摘要" in title:
@@ -518,6 +523,12 @@ class EastmoneySpider(BaseSpider):
             return f"BJ{code}"
         return f"SZ{code}"
 
+    @staticmethod
+    def _pdf_url(art_code: str) -> str:
+        if not art_code:
+            return ""
+        return f"https://pdf.dfcfw.com/pdf/H2_{art_code}_1.pdf"
+
     def search_page(
         self,
         stock_code: str,
@@ -527,34 +538,51 @@ class EastmoneySpider(BaseSpider):
         page: int,
     ) -> List[Dict[str, Any]]:
         del category_cfg  # 东财靠标题关键词在基类过滤
+        # 新版接口：stock_list 用裸代码；日期用 YYYY-MM-DD；success==1 表示成功
         params = {
             "page_size": PAGE_SIZE,
             "page_index": page,
-            "stock_list": self._stock_market_code(stock_code),
-            "begin_time": start_date.replace("-", ""),
-            "end_time": end_date.replace("-", ""),
-            "f_node": "0",
-            "s_node": "0",
+            "stock_list": stock_code,
+            "ann_type": "A",
+            "client_source": "web",
+            "sr": "-1",
+            "begin_time": start_date,
+            "end_time": end_date,
         }
         try:
             self._log(f"搜索 {stock_code} 页码: {page}")
             resp = self.session.get(self.SEARCH_URL, params=params, timeout=15)
             resp.raise_for_status()
             data = resp.json()
-            if data.get("code") != 0:
-                self._log(f"API返回异常 code={data.get('code')}")
+            ok = data.get("success") in (1, True, "1") or data.get("code") == 0
+            if not ok:
+                self._log(
+                    f"API返回异常 success={data.get('success')} code={data.get('code')}"
+                )
                 return []
             raw = data.get("data", {}).get("list", []) or []
             items = []
             for item in raw:
-                title = item.get("art_title", "")
+                title = (
+                    item.get("title_ch")
+                    or item.get("title")
+                    or item.get("art_title")
+                    or ""
+                )
+                # 去掉「分众传媒:」等前缀，方便关键词匹配与命名
+                if ":" in title:
+                    title = title.split(":", 1)[-1].strip() or title
+                art_code = item.get("art_code", "")
+                url = item.get("adjunct_url") or self._pdf_url(art_code)
                 items.append(
                     {
                         "title": title,
-                        "url": item.get("adjunct_url", ""),
-                        "announce_date": _normalize_date(item.get("noticed_date")),
+                        "url": url,
+                        "announce_date": _normalize_date(
+                            item.get("notice_date") or item.get("noticed_date")
+                        ),
                         "report_year": _extract_year(title),
-                        "announcement_id": item.get("art_code", ""),
+                        "announcement_id": art_code,
                     }
                 )
             if items:
