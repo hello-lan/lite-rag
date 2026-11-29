@@ -27,6 +27,7 @@ app/                         服务：查询接口、下载/上传/切分/导入
   services/                  任务队列与下载、上传、切分、导入、只读浏览
   templates/ static/         Jinja2 页面、原生 JS 和 CSS
 lite_rag/                    索引、检索、回答；只导入已切分 JSON
+common/                      公共模块：切分脚本和查询服务共用的大模型调用封装
 scripts/                     切分、抽取、采集（年报/互动易等）
 ```
 
@@ -204,6 +205,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 | 文档切分 | 对比 PDF 与预切分 JSON，按书签大纲切分；可按待切分 / 已过期 / 已切分筛选 |
 | 导入索引 | 导入前显示预检（待入库 JSON、BM25、模型状态），再选择正常导入、只校验或只重建 BM25 |
 | 数据浏览 | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
+| RAG 问答 | 选语料和筛选条件提问，调用对应的 `/query` 接口，同时展示大模型回答与命中 chunk |
 
 打开概览就能看到当前卡在哪一步：没有 PDF 时引导去采集；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去导入；都就绪后引导去数据浏览验证。
 
@@ -216,6 +218,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 页面调用的 JSON 接口：
 
 - `GET /api/pipeline/status`（`?refresh=1` 跳过 4 秒缓存）
+- `POST /financial_report/query`、`POST /investor_materials/query`、`POST /knowledge/query`（RAG 问答页使用）
 - `POST /api/download`、`POST /api/upload`、`POST /api/split`、`POST /api/ingest`
 - `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`
 - `GET /api/stats`、`GET /api/options`、`GET /api/sources`、`GET /api/uploads`

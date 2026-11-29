@@ -41,7 +41,10 @@ NAV_GROUPS = [
     {
         "key": "verify",
         "label": "检索验证",
-        "items": [{"key": "data", "path": "/data", "label": "数据浏览"}],
+        "items": [
+            {"key": "query", "path": "/query", "label": "RAG 问答"},
+            {"key": "data", "path": "/data", "label": "数据浏览"},
+        ],
     },
 ]
 
@@ -52,6 +55,7 @@ FLOW_STEP = {
     "upload": "collect",
     "split": "split",
     "ingest": "ingest",
+    "query": "verify",
     "data": "verify",
 }
 
@@ -98,5 +102,9 @@ def build_pages_router(state: AppState) -> APIRouter:
     @router.get("/data", response_class=HTMLResponse)
     def data(request: Request) -> HTMLResponse:
         return _render(request, "data.html", "data")
+
+    @router.get("/query", response_class=HTMLResponse)
+    def query(request: Request) -> HTMLResponse:
+        return _render(request, "query.html", "query")
 
     return router

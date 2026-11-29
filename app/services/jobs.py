@@ -28,7 +28,7 @@ _CAPTURED_LOGGERS = (
     "split_ir_activities",
     "split_tangshufang",
     "download_report",
-    "agent_util",
+    "common.agent",
 )
 
 TaskFn = Callable[["Job", dict[str, Any]], Any]

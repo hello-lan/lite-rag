@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}RAG 问答{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>RAG 问答</h1>
+    <p>选择语料并输入问题即可提问，直接调用三套 <span class="mono">/{scope}/query</span> 接口，同时展示大模型回答和命中的 chunk。筛选条件默认收起，需要时再展开。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <a class="button-link" href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
+  </div>
+</div>
+
+<div class="notice">
+  检索和回答使用 <span class="mono">config.yaml</span> 里的 <span class="mono">retrieval</span> 与 <span class="mono">llm</span> 配置。
+  只想看命中时把「返回内容」选成 <b>只返回命中</b>，不需要配置 API key。
+</div>
+
+<div class="card">
+  <h2>查询条件</h2>
+  <form id="query-form">
+    <div class="form-grid">
+      <div class="field">
+        <label for="scope">语料范围</label>
+        <select id="scope" data-field="scope">
+          <option value="financial_report">定期报告</option>
+          <option value="investor_materials">投资者材料</option>
+          <option value="knowledge">投资通识</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="mode">检索模式</label>
+        <select id="mode" data-field="mode">
+          <option value="">按 config.yaml</option>
+          <option value="hybrid">混合检索（BM25 + 向量）</option>
+          <option value="bm25">BM25 关键词检索</option>
+          <option value="vector">向量语义检索</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="top_k">返回条数</label>
+        <input id="top_k" type="number" min="1" max="50" placeholder="按 config.yaml" data-field="top_k">
+      </div>
+      <div class="field">
+        <label for="output">返回内容</label>
+        <select id="output" data-field="output">
+          <option value="">按 llm.enabled</option>
+          <option value="both">命中 + 回答</option>
+          <option value="hits">只返回命中</option>
+          <option value="answer">只返回回答</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label for="question">问题</label>
+        <textarea id="question" rows="3" placeholder="例如：2025年毛利率是多少？" data-field="question"></textarea>
+      </div>
+    </div>
+
+    <details class="detail-card filters-detail" id="filters-detail">
+      <summary>
+        筛选条件
+        <span class="hint">默认留空，由 Agent 按问题推断和填充</span>
+      </summary>
+      <div class="detail-body">
+        <div id="filters-financial_report" class="form-grid filter-group">
+          <div class="field">
+            <label for="fr_stock_name">股票简称</label>
+            <input id="fr_stock_name" type="text" placeholder="例如 分众传媒" data-field="stock_name">
+          </div>
+          <div class="field">
+            <label for="fr_stock_code">股票代码</label>
+            <input id="fr_stock_code" type="text" maxlength="6" placeholder="6 位代码" data-field="stock_code">
+          </div>
+          <div class="field">
+            <label for="fr_period">报告期</label>
+            <input id="fr_period" type="text" placeholder="2024 / 2024Q1 / 2024H1" data-field="period">
+          </div>
+          <div class="field">
+            <label for="fr_section">章节</label>
+            <select id="fr_section" data-field="section">
+              <option value="">不限章节</option>
+              <option value="profile">公司与业务</option>
+              <option value="mda">经营讨论</option>
+              <option value="material">重要事项</option>
+              <option value="governance">股东与治理</option>
+              <option value="financials">财务报表</option>
+              <option value="notes">附注</option>
+              <option value="other">其他</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="fr_entity">报表口径</label>
+            <select id="fr_entity" data-field="entity">
+              <option value="">不限口径</option>
+              <option value="consolidated">合并</option>
+              <option value="parent">母公司</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="filters-investor_materials" class="form-grid filter-group hidden">
+          <div class="field">
+            <label for="im_doc_type">材料类型</label>
+            <select id="im_doc_type" data-field="doc_type">
+              <option value="">不限类型</option>
+              <option value="ir_qa">互动问答</option>
+              <option value="ir_activities">投资者关系活动记录</option>
+              <option value="research">研报</option>
+              <option value="news">新闻</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="im_stock_name">股票简称</label>
+            <input id="im_stock_name" type="text" placeholder="例如 贵州茅台" data-field="stock_name">
+          </div>
+          <div class="field">
+            <label for="im_stock_code">股票代码</label>
+            <input id="im_stock_code" type="text" maxlength="6" placeholder="6 位代码" data-field="stock_code">
+          </div>
+          <div class="field">
+            <label for="im_year">年份</label>
+            <input id="im_year" type="number" min="1900" max="2100" placeholder="例如 2024" data-field="year">
+          </div>
+        </div>
+
+        <div id="filters-knowledge" class="form-grid filter-group hidden">
+          <div class="field">
+            <label for="kn_doc_type">材料类型</label>
+            <select id="kn_doc_type" data-field="doc_type">
+              <option value="">不限类型</option>
+              <option value="investment_theory">投资理论</option>
+              <option value="beginner">入门答疑</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="kn_figure">主要人物</label>
+            <select id="kn_figure" data-field="figure">
+              <option value="">不限人物</option>
+              <option value="唐朝">唐朝</option>
+              <option value="buffett">巴菲特</option>
+              <option value="munger">芒格</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="kn_occasion">场合</label>
+            <select id="kn_occasion" data-field="occasion">
+              <option value="">不限场合</option>
+              <option value="letter">致投资者的信</option>
+              <option value="meeting">股东大会</option>
+              <option value="speech">演讲</option>
+              <option value="article">文章</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="kn_year">年份</label>
+            <input id="kn_year" type="number" min="1900" max="2100" placeholder="例如 2018" data-field="year">
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <div class="actions">
+      <button class="primary" type="submit" id="submit">提问</button>
+      <span class="muted small" id="query-hint"></span>
+    </div>
+  </form>
+</div>
+
+<div id="result-error"></div>
+
+<div id="answer-card" class="card hidden">
+  <h2>回答 <span class="hint" id="answer-hint"></span></h2>
+  <pre class="text" id="answer-body"></pre>
+</div>
+
+<div class="card">
+  <h2>命中 chunk <span class="hint" id="hits-hint"></span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th class="num">#</th><th>分数</th><th>来源</th><th>片段</th></tr>
+      </thead>
+      <tbody id="hit-rows">
+        <tr><td colspan="4" class="empty">还没有查询</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/query.js"></script>
+{% endblock %}
