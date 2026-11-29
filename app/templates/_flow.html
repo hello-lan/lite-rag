@@ -1,0 +1,21 @@
+﻿{% if flow_step %}
+<nav id="flow-bar" class="flow-bar" aria-label="RAG 构建流程">
+  <a class="flow-node{% if flow_step == 'collect' %} current{% endif %}" data-flow-key="collect" href="/download">
+    <span class="flow-dot">1</span>
+    <span class="flow-text"><b>采集</b><small data-flow-count>…</small></span>
+  </a>
+  <a class="flow-node{% if flow_step == 'split' %} current{% endif %}" data-flow-key="split" href="/split">
+    <span class="flow-dot">2</span>
+    <span class="flow-text"><b>切分</b><small data-flow-count>…</small></span>
+  </a>
+  <a class="flow-node{% if flow_step == 'ingest' %} current{% endif %}" data-flow-key="ingest" href="/ingest">
+    <span class="flow-dot">3</span>
+    <span class="flow-text"><b>入库</b><small data-flow-count>…</small></span>
+  </a>
+  <a class="flow-node{% if flow_step == 'verify' %} current{% endif %}" data-flow-key="verify" href="/data">
+    <span class="flow-dot">4</span>
+    <span class="flow-text"><b>验证</b><small data-flow-count>…</small></span>
+  </a>
+</nav>
+{% endif %}
+

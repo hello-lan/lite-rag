@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}概览{% endblock %} · 财报 RAG 管理台</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body data-page="{{ active }}">
+  <header class="topbar">
+    <div class="brand">财报 RAG<span>管理台</span></div>
+    <div class="topbar-right">
+      <a class="topbar-link" href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
+      <div id="health-pill" class="health-pill">检查中…</div>
+    </div>
+  </header>
+
+  <div id="run-banner" class="run-banner hidden" role="status" aria-live="polite">
+    <span class="run-banner-label">当前任务</span>
+    <span class="run-banner-title" data-role="kind">任务</span>
+    <span class="job-status pending" data-role="status">排队中</span>
+    <div class="run-banner-progress" aria-hidden="true"><div class="bar" data-role="bar"></div></div>
+    <span class="run-banner-msg" data-role="message"></span>
+    <span class="spacer"></span>
+    <button type="button" data-role="open">查看</button>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <nav aria-label="主导航">
+        {% for group in nav_groups %}
+        <div class="nav-group">
+          <div class="nav-group-label">{{ group.label }}</div>
+          {% for item in group["items"] %}
+          <a class="nav-item{% if item.active %} active{% endif %}" href="{{ item.path }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </nav>
+    </aside>
+
+    <main class="content">
+      {% include "_flow.html" %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <div id="job-drawer" class="drawer hidden" role="dialog" aria-label="任务详情">
+    <div class="drawer-head">
+      <span class="drawer-title" data-role="title">任务</span>
+      <span class="job-status pending" data-role="status">排队中</span>
+      <span class="spacer"></span>
+      <button data-role="cancel" type="button">取消</button>
+      <button data-role="close" type="button">收起</button>
+    </div>
+    <div class="progress"><div class="bar" data-role="bar"></div></div>
+    <div class="drawer-body">
+      <div class="drawer-message" data-role="message"></div>
+      <pre class="job-log" data-role="log"></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/js/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -22,7 +22,10 @@ models/bge-m3/               本地 BGE-M3 模型
 data/                        入库生成的索引：meta.db（三套 chunks 表）、三套 BM25、chroma/
 config.yaml                  切分、模型、召回条数、大模型
 main.py                      命令行入口：ingest-split、query-*、reembed、serve
-api.py                       查询接口：/knowledge、/financial_report、/investor_materials
+app/                         服务：查询接口、下载/上传/切分/导入任务、数据浏览、管理页面
+  api/                       query、pipeline、data、pages 四组路由
+  services/                  任务队列与下载、上传、切分、导入、只读浏览
+  templates/ static/         Jinja2 页面、原生 JS 和 CSS
 lite_rag/                    索引、检索、回答；只导入已切分 JSON
 scripts/                     切分、抽取、采集（年报/互动易等）
 ```
@@ -158,15 +161,15 @@ python main.py query-financial-report 2025年毛利率是多少 --output both
 ## 查询接口
 
 ```powershell
-python api.py
-python api.py --host 127.0.0.1 --port 8100
+python -m app
+python -m app --host 127.0.0.1 --port 8100
 python main.py serve
 python main.py serve --host 127.0.0.1 --port 8100
 ```
 
-`python api.py` 和 `python main.py serve` 启动的是同一个查询接口。
+`python -m app` 和 `python main.py serve` 启动的是同一个服务：查询接口 + 管理台。
 
-`embedding.keep_in_memory` 控制向量模型是否常驻。设为 `true` 时，服务启动就加载模型，后续请求直接编码；设为 `false` 时，每次向量检索临时加载，请求结束后释放。启动参数可以覆盖配置：`python api.py --keep-model` 或 `python main.py serve --no-keep-model`。`GET /health` 会返回 `keep_in_memory` 和 `model_loaded`。
+`embedding.keep_in_memory` 控制向量模型是否常驻。设为 `true` 时，服务启动就加载模型，后续请求直接编码；设为 `false` 时，每次向量检索临时加载，请求结束后释放。启动参数可以覆盖配置：`python main.py serve --keep-model` 或 `python main.py serve --no-keep-model`。`GET /health` 会返回 `keep_in_memory` 和 `model_loaded`。
 
 默认只监听本机的 `8100` 端口。knowledge、financial_report、investor_materials 是三套接口，路径已经分开，请求体里不再传 `collection`。把另一套的筛选字段写进来会返回 422。
 
@@ -189,6 +192,42 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 接口都返回 `question`、`collection` 和 `mode`。`collection` 由路径决定，是 `knowledge`、`financial_report` 或 `investor_materials`。`retrieve` 带 `hits`。`query` 再带实际采用的 `output`：`hits` 和 `both` 带 `hits`，`answer` 和 `both` 带 `answer`。大模型失败时返回 502，并带上已经检索到的 `hits`（同样受 `hit_fields` 约束）。三套命中字段分开维护：knowledge 带 `year`、`figure`、`occasion`；financial_report 带 `stock_name`、`stock_code`、`period`、`published_on`、`section`、`entity`；investor_materials 带 `stock_name`、`stock_code`、`year`。共用字段是 `scope`、`doc_type`、`title` 以及检索本身的 `rank`、`id`、`source_*`、`chunk_*`、`score`。投资理论的展示名来自 `figure`。要让其他机器访问，把 `--host` 改成 `0.0.0.0`。
 
+## 管理台
+
+浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏按「总览 → 数据采集 → 数据处理 → 索引构建 → 检索验证」组织，每个流程页顶部有同一条流程条，底部有下一步入口。
+
+| 页面 | 作用 |
+|------|------|
+| 概览 | 流水线驾驶舱：采集 / 切分 / 入库 / 验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「索引明细」里 |
+| 年报下载 | 按股票代码批量下载年报、半年报、季报 PDF |
+| PDF 上传 | 手工上传年报 PDF，支持拖拽和多选 |
+| 文档切分 | 对比 PDF 与预切分 JSON，按书签大纲切分；可按待切分 / 已过期 / 已切分筛选 |
+| 导入索引 | 导入前显示预检（待入库 JSON、BM25、模型状态），再选择正常导入、只校验或只重建 BM25 |
+| 数据浏览 | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
+
+打开概览就能看到当前卡在哪一步：没有 PDF 时引导去采集；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去导入；都就绪后引导去数据浏览验证。
+
+下载、切分、导入都放进后台任务队列，串行执行。页面顶部的任务横幅会显示服务端正在跑的任务，右下角面板显示完整进度和日志，可以取消；离开页面任务会继续跑。任务状态只存在内存里，服务重启后清空。
+
+导入期间查询接口返回 503（detail 为「索引正在更新…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
+
+上传的文件放到 `corpus/01_raw/annual_reports/<代码>/`，文件名建议 `<代码>_<标题>_<年份>.pdf`；切分脚本从目录和文件名推断股票代码与报告期。同名文件默认拒绝，勾选覆盖才会替换。
+
+页面调用的 JSON 接口：
+
+- `GET /api/pipeline/status`（`?refresh=1` 跳过 4 秒缓存）
+- `POST /api/download`、`POST /api/upload`、`POST /api/split`、`POST /api/ingest`
+- `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`
+- `GET /api/stats`、`GET /api/options`、`GET /api/sources`、`GET /api/uploads`
+- `GET /api/sqlite/stats`、`GET /api/sqlite/rows`、`GET /api/sqlite/docs`
+- `GET /api/chroma/collections`、`GET /api/chroma/collections/{name}/items`
+
+`/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；只读文件与元信息，不加载 embedding 模型。
+
+下载、上传、切分只写 `corpus/`，不碰索引；只有 `/api/ingest` 会改 sqlite / Chroma / BM25。
+
+`config.yaml` 里的 `paths.raw_annual_dir`、`paths.split_annual_dir`、`paths.segments_annual_dir` 决定三个目录，`app.max_upload_mb` 和 `app.page_size` 决定上传上限与默认分页条数。
+
 ## 更换 embedding
 
 1. 修改 `config.yaml` 的 `embedding.model_name`（以及需要区分的 `embedding.version`）。
@@ -201,3 +240,5 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 ## 边界
 
 几十到上百份文档可以在单机上跑。这个结构不面向百万级文档，也不面向高并发在线服务。Chroma 存向量和同一套元信息；回答和重算向量都以 sqlite 里的原文为准。
+
+管理台没有鉴权，只适合本机或内网使用，默认只监听 `127.0.0.1`。下载 / 切分 / 导入串行执行，只有一个工作线程；任务记录保存在内存里，服务重启后清空。

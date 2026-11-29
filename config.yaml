@@ -29,6 +29,10 @@ retrieval:
 paths:
   # 入库只读已切分 JSON（默认 corpus/03_splited）
   split_dir: corpus/03_splited
+  # 年报流水线：下载 / 上传落盘目录，切分输出目录，切段中间结果目录
+  raw_annual_dir: corpus/01_raw/annual_reports
+  split_annual_dir: corpus/03_splited/annual_reports
+  segments_annual_dir: corpus/02_processed/annual_reports
   # 入库生成的 sqlite、BM25 和 Chroma 都放在 data/
   chroma_dir: data/chroma
   meta_db: data/meta.db
@@ -61,3 +65,9 @@ llm:
     材料不够时，直接说明缺什么。
     公司事实和投资通识分开写，不要把一家公司的内容安到另一家公司上。
     回答时用【来源：类型、公司、报告期或标题】注明依据。
+
+app:
+  # 上传 PDF 的大小上限（MB）
+  max_upload_mb: 200
+  # 数据浏览页的默认分页条数
+  page_size: 50

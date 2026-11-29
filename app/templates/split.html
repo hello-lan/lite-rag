@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}文档切分{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>文档切分</h1>
+    <p>按书签大纲把 PDF 切成 chunk，输出预切分 JSON 到 <span class="mono">corpus/03_splited/annual_reports/</span>。</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>切分参数</h2>
+  <form id="split-form">
+    <div class="form-grid">
+      <div class="field">
+        <label for="codes">只切这些代码（留空 = 全部）</label>
+        <input id="codes" type="text" placeholder="002027, 000333">
+        <div id="code-chips" class="chip-row"></div>
+      </div>
+      <div class="field">
+        <label>选项</label>
+        <div class="stack">
+          <label class="check"><input id="skip_existing" type="checkbox" checked> 跳过已有且不比 PDF 旧的 JSON</label>
+          <label class="check"><input id="dump_segments" type="checkbox"> 同时写出切段中间 Markdown</label>
+        </div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" type="submit" id="submit">开始切分</button>
+      <button type="button" id="refresh">刷新预览</button>
+      <span class="muted small" id="preview-hint"></span>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>PDF 与 JSON 对照 <span class="hint" id="dir-hint"></span></h2>
+  <div class="chip-row filter-row" id="file-filters">
+    <button class="chip active" type="button" data-filter="all">全部 <span data-count="all">0</span></button>
+    <button class="chip" type="button" data-filter="missing">待切分 <span data-count="missing">0</span></button>
+    <button class="chip" type="button" data-filter="stale">已过期 <span data-count="stale">0</span></button>
+    <button class="chip" type="button" data-filter="done">已切分 <span data-count="done">0</span></button>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>代码</th><th>PDF</th><th>大小</th><th>状态</th><th>预切分 JSON</th><th>操作</th></tr>
+      </thead>
+      <tbody id="file-rows">
+        <tr><td colspan="6" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>本次切分结果 <span class="hint" id="result-hint"></span></h2>
+  <div id="result-body" class="muted small">还没有执行切分</div>
+  <div id="next-step-box"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/split.js"></script>
+{% endblock %}

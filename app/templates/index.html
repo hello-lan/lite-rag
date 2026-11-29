@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}概览{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>概览</h1>
+    <p>从 PDF 到可检索索引：看清当前卡在哪一步，以及下一步该做什么。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</div>
+
+<section class="card cockpit" aria-live="polite">
+  <div class="cockpit-head">
+    <div>
+      <h2>流水线状态</h2>
+      <p class="muted small" id="cockpit-time">加载中…</p>
+    </div>
+    <div id="next-step" class="next-step"></div>
+  </div>
+  <div class="stage-track" id="stage-track">
+    <div class="skeleton-row"></div>
+  </div>
+</section>
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>待处理 <span class="hint" id="todo-hint"></span></h2>
+    <div id="todo-list" class="todo-list">
+      <div class="skeleton-row"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>索引概览</h2>
+    <div id="summary" class="grid cols-2">
+      <div class="skeleton-row"></div>
+    </div>
+    <div id="corpus-info" class="corpus-info muted small"></div>
+  </section>
+</div>
+
+<details class="card detail-card">
+  <summary>索引明细<span class="hint">sqlite 表、BM25、Chroma、语料路径</span></summary>
+
+  <div class="detail-body">
+    <h3>sqlite chunk 表 <span class="hint" id="db-path"></span></h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>scope</th>
+            <th>表名</th>
+            <th class="num">chunk 数</th>
+            <th class="num">文档数</th>
+            <th>doc_type 分布</th>
+          </tr>
+        </thead>
+        <tbody id="scope-rows">
+          <tr><td colspan="5" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid cols-2">
+      <div>
+        <h3>BM25 索引</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>scope</th><th>文件</th><th class="num">大小</th><th>状态</th></tr>
+            </thead>
+            <tbody id="bm25-rows">
+              <tr><td colspan="4" class="empty">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <h3>Chroma collection <span class="hint" id="chroma-path"></span></h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>collection</th><th>doc_type</th><th class="num">向量条数</th><th>配置</th></tr>
+            </thead>
+            <tbody id="chroma-rows">
+              <tr><td colspan="4" class="empty">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</details>
+
+<section class="card">
+  <h2>最近任务 <span class="hint">服务重启后记录会清空</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>耗时</th><th>开始</th><th></th></tr>
+      </thead>
+      <tbody id="job-rows">
+        <tr><td colspan="7" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/index.js"></script>
+{% endblock %}

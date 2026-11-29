@@ -1,24 +1,16 @@
-"""财报 RAG 查询接口。knowledge、financial_report、investor_materials 分路径，请求字段不混用。"""
+"""查询接口的请求 / 响应模型与枚举。
+
+模型定义：路径决定语料范围，字段不混用，
+OpenAPI 额外带 x-enum-meanings 供 RAG 配置读取。
+"""
 
 from __future__ import annotations
 
-import argparse
-import copy
-import json
-import threading
-from contextlib import asynccontextmanager
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-import uvicorn
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_serializer
 
-from lite_rag.answer import generate_answer
-from lite_rag.config import configure_stdio, load_config, log, resolve_path
 from lite_rag.meta import (
     DOC_TYPE_LABELS,
     ENTITY_LABELS,
@@ -26,8 +18,6 @@ from lite_rag.meta import (
     OCCASION_LABELS,
     SECTION_LABELS,
 )
-from lite_rag.search import retrieve
-from lite_rag.store import get_model, keep_model_loaded, model_is_loaded, release_model
 
 Mode = Literal["hybrid", "bm25", "vector"]
 Output = Literal["hits", "answer", "both"]
@@ -53,6 +43,7 @@ COLLECTION_LABELS = {
     "financial_report": "定期报告",
     "investor_materials": "投资者材料",
 }
+
 THEORY_TYPE_LABELS = {
     key: DOC_TYPE_LABELS[key] for key in ("investment_theory",) if key in DOC_TYPE_LABELS
 }
@@ -61,6 +52,44 @@ INVESTOR_TYPE_LABELS = {
     for key in ("ir_qa", "ir_activities", "research", "news")
     if key in DOC_TYPE_LABELS
 }
+
+__all__ = [
+    "Mode",
+    "Output",
+    "TheoryType",
+    "InvestorDocType",
+    "Figure",
+    "Occasion",
+    "Section",
+    "Entity",
+    "MODE_LABELS",
+    "OUTPUT_LABELS",
+    "COLLECTION_LABELS",
+    "THEORY_TYPE_LABELS",
+    "INVESTOR_TYPE_LABELS",
+    "SECTION_LABELS",
+    "ENTITY_LABELS",
+    "FIGURE_LABELS",
+    "OCCASION_LABELS",
+    "KNOWLEDGE_HIT_KEYS",
+    "FILING_HIT_KEYS",
+    "INVESTOR_HIT_KEYS",
+    "KnowledgeQueryRequest",
+    "FilingQueryRequest",
+    "InvestorMaterialsQueryRequest",
+    "KnowledgeRetrieveRequest",
+    "FilingRetrieveRequest",
+    "InvestorMaterialsRetrieveRequest",
+    "KnowledgeQueryResponse",
+    "FilingQueryResponse",
+    "InvestorMaterialsQueryResponse",
+    "KnowledgeRetrieveResponse",
+    "FilingRetrieveResponse",
+    "InvestorMaterialsRetrieveResponse",
+    "RetrieveBody",
+    "QueryBody",
+    "normalize_hit_fields",
+]
 
 
 def _enum_choices(labels: Mapping[str, str]) -> str:
@@ -74,13 +103,6 @@ def _enum_field(description: str, labels: Mapping[str, str], **kwargs: Any):
     extra = dict(kwargs.pop("json_schema_extra", None) or {})
     extra["x-enum-meanings"] = dict(labels)
     return Field(description=text, json_schema_extra=extra, **kwargs)
-
-
-class UTF8JSONResponse(JSONResponse):
-    """中文按 UTF-8 原样返回，不转成 \\uXXXX。"""
-
-    def render(self, content) -> bytes:
-        return json.dumps(content, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 class _HitBase(BaseModel):
@@ -128,8 +150,12 @@ KnowledgeHitField = Literal[*_KNOWLEDGE_HIT_KEYS]
 FilingHitField = Literal[*_FILING_HIT_KEYS]
 InvestorHitField = Literal[*_INVESTOR_HIT_KEYS]
 
+KNOWLEDGE_HIT_KEYS = _KNOWLEDGE_HIT_KEYS
+FILING_HIT_KEYS = _FILING_HIT_KEYS
+INVESTOR_HIT_KEYS = _INVESTOR_HIT_KEYS
 
-def _normalize_hit_fields(value: list[str] | None, allowed: frozenset[str]) -> list[str] | None:
+
+def normalize_hit_fields(value: list[str] | None, allowed: frozenset[str]) -> list[str] | None:
     if value is None:
         return None
     if not value:
@@ -146,11 +172,7 @@ def _normalize_hit_fields(value: list[str] | None, allowed: frozenset[str]) -> l
     return ordered
 
 
-def _project_hits(hits: list[dict], keys: Sequence[str]) -> list[dict]:
-    return [{key: hit[key] for key in keys if key in hit} for hit in hits]
-
-
-def _hit_keys(requested: list[str] | None, all_keys: Sequence[str]) -> Sequence[str]:
+def hit_keys(requested: list[str] | None, all_keys: Sequence[str]) -> Sequence[str]:
     return requested if requested is not None else all_keys
 
 
@@ -204,7 +226,7 @@ class KnowledgeRetrieveRequest(_RequestBase):
     @field_validator("hit_fields")
     @classmethod
     def knowledge_hit_fields(cls, value: list[str] | None) -> list[str] | None:
-        return _normalize_hit_fields(value, _KNOWLEDGE_HIT_KEY_SET)
+        return normalize_hit_fields(value, _KNOWLEDGE_HIT_KEY_SET)
 
 
 class FilingRetrieveRequest(_RequestBase):
@@ -252,7 +274,7 @@ class FilingRetrieveRequest(_RequestBase):
     @field_validator("hit_fields")
     @classmethod
     def filing_hit_fields(cls, value: list[str] | None) -> list[str] | None:
-        return _normalize_hit_fields(value, _FILING_HIT_KEY_SET)
+        return normalize_hit_fields(value, _FILING_HIT_KEY_SET)
 
 
 class KnowledgeQueryRequest(KnowledgeRetrieveRequest):
@@ -315,7 +337,7 @@ class InvestorMaterialsRetrieveRequest(_RequestBase):
     @field_validator("hit_fields")
     @classmethod
     def investor_hit_fields(cls, value: list[str] | None) -> list[str] | None:
-        return _normalize_hit_fields(value, _INVESTOR_HIT_KEY_SET)
+        return normalize_hit_fields(value, _INVESTOR_HIT_KEY_SET)
 
 
 class InvestorMaterialsQueryRequest(InvestorMaterialsRetrieveRequest):
@@ -425,289 +447,3 @@ class InvestorMaterialsQueryResponse(BaseModel):
         if self.answer is None:
             data.pop("answer", None)
         return data
-
-
-def _exit_message(exc: SystemExit) -> str:
-    if isinstance(exc.code, str) and exc.code.strip():
-        return exc.code.strip()
-    return "查询失败"
-
-
-def create_app(keep_model: bool | None = None) -> FastAPI:
-    configure_stdio()
-    base_cfg = load_config()
-    if keep_model is not None:
-        base_cfg.setdefault("embedding", {})["keep_in_memory"] = keep_model
-
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        if keep_model_loaded(base_cfg):
-            get_model(base_cfg)
-            log.info("embedding 模型已常驻内存")
-        yield
-        release_model()
-
-    app = FastAPI(title="财报 RAG", default_response_class=UTF8JSONResponse, lifespan=lifespan)
-    query_lock = threading.Lock()
-
-    @app.exception_handler(RequestValidationError)
-    async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-        return UTF8JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
-
-    @app.exception_handler(HTTPException)
-    async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
-        return UTF8JSONResponse(status_code=exc.status_code, content={"detail": jsonable_encoder(exc.detail)})
-
-    def _prepare(body: RetrieveBody) -> dict:
-        cfg = copy.deepcopy(base_cfg)
-        if body.mode is not None:
-            cfg["retrieval"]["mode"] = body.mode
-        if body.top_k is not None:
-            cfg["retrieval"]["top_k"] = body.top_k
-        return cfg
-
-    def _retrieve_hits(cfg: dict, body: RetrieveBody) -> list[dict]:
-        if isinstance(body, KnowledgeRetrieveRequest):
-            filters = {
-                "scope": "knowledge",
-                "doc_type": body.doc_type,
-                "figure": body.figure,
-                "occasion": body.occasion,
-                "year": body.year,
-            }
-        elif isinstance(body, InvestorMaterialsRetrieveRequest):
-            filters = {
-                "scope": "investor_materials",
-                "doc_type": body.doc_type,
-                "stock_name": body.stock_name,
-                "stock_code": body.stock_code,
-                "year": body.year,
-            }
-        else:
-            filters = {
-                "scope": "financial_report",
-                "doc_type": "filing",
-                "stock_name": body.stock_name,
-                "stock_code": body.stock_code,
-                "period": body.period,
-                "section": body.section,
-                "entity": body.entity,
-            }
-        try:
-            return retrieve(cfg, body.question, **filters)
-        except SystemExit as exc:
-            raise HTTPException(status_code=400, detail=_exit_message(exc)) from exc
-
-    def _chosen_output(body: QueryBody, cfg: dict) -> Output:
-        if body.output is not None:
-            return body.output
-        return "both" if cfg["llm"].get("enabled") else "hits"
-
-    def _knowledge_retrieve_response(body: KnowledgeRetrieveRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        keys = _hit_keys(body.hit_fields, _KNOWLEDGE_HIT_KEYS)
-        with query_lock:
-            hits = _project_hits(_retrieve_hits(cfg, body), keys)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "knowledge",
-                "mode": cfg["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    def _filing_retrieve_response(body: FilingRetrieveRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        keys = _hit_keys(body.hit_fields, _FILING_HIT_KEYS)
-        with query_lock:
-            hits = _project_hits(_retrieve_hits(cfg, body), keys)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "financial_report",
-                "mode": cfg["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    def _knowledge_query_response(body: KnowledgeQueryRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        chosen = _chosen_output(body, cfg)
-        keys = _hit_keys(body.hit_fields, _KNOWLEDGE_HIT_KEYS)
-        with query_lock:
-            raw_hits = _retrieve_hits(cfg, body)
-            hits = _project_hits(raw_hits, keys)
-            answer = None
-            if chosen in ("answer", "both"):
-                try:
-                    answer = generate_answer(cfg, body.question, raw_hits)
-                except SystemExit as exc:
-                    return UTF8JSONResponse(
-                        status_code=502,
-                        content={
-                            "detail": _exit_message(exc),
-                            "collection": "knowledge",
-                            "mode": cfg["retrieval"]["mode"],
-                            "output": chosen,
-                            "hits": hits,
-                        },
-                    )
-
-        content: dict[str, Any] = {
-            "question": body.question,
-            "collection": "knowledge",
-            "mode": cfg["retrieval"]["mode"],
-            "output": chosen,
-        }
-        if chosen != "answer":
-            content["hits"] = hits
-        if chosen in ("answer", "both"):
-            content["answer"] = answer
-        return UTF8JSONResponse(content=content)
-
-    def _filing_query_response(body: FilingQueryRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        chosen = _chosen_output(body, cfg)
-        keys = _hit_keys(body.hit_fields, _FILING_HIT_KEYS)
-        with query_lock:
-            raw_hits = _retrieve_hits(cfg, body)
-            hits = _project_hits(raw_hits, keys)
-            answer = None
-            if chosen in ("answer", "both"):
-                try:
-                    answer = generate_answer(cfg, body.question, raw_hits)
-                except SystemExit as exc:
-                    return UTF8JSONResponse(
-                        status_code=502,
-                        content={
-                            "detail": _exit_message(exc),
-                            "collection": "financial_report",
-                            "mode": cfg["retrieval"]["mode"],
-                            "output": chosen,
-                            "hits": hits,
-                        },
-                    )
-
-        content: dict[str, Any] = {
-            "question": body.question,
-            "collection": "financial_report",
-            "mode": cfg["retrieval"]["mode"],
-            "output": chosen,
-        }
-        if chosen != "answer":
-            content["hits"] = hits
-        if chosen in ("answer", "both"):
-            content["answer"] = answer
-        return UTF8JSONResponse(content=content)
-
-    def _investor_retrieve_response(body: InvestorMaterialsRetrieveRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        keys = _hit_keys(body.hit_fields, _INVESTOR_HIT_KEYS)
-        with query_lock:
-            hits = _project_hits(_retrieve_hits(cfg, body), keys)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "investor_materials",
-                "mode": cfg["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    def _investor_query_response(body: InvestorMaterialsQueryRequest) -> UTF8JSONResponse:
-        cfg = _prepare(body)
-        chosen = _chosen_output(body, cfg)
-        keys = _hit_keys(body.hit_fields, _INVESTOR_HIT_KEYS)
-        with query_lock:
-            raw_hits = _retrieve_hits(cfg, body)
-            hits = _project_hits(raw_hits, keys)
-            answer = None
-            if chosen in ("answer", "both"):
-                try:
-                    answer = generate_answer(cfg, body.question, raw_hits)
-                except SystemExit as exc:
-                    return UTF8JSONResponse(
-                        status_code=502,
-                        content={
-                            "detail": _exit_message(exc),
-                            "collection": "investor_materials",
-                            "mode": cfg["retrieval"]["mode"],
-                            "output": chosen,
-                            "hits": hits,
-                        },
-                    )
-
-        content: dict[str, Any] = {
-            "question": body.question,
-            "collection": "investor_materials",
-            "mode": cfg["retrieval"]["mode"],
-            "output": chosen,
-        }
-        if chosen != "answer":
-            content["hits"] = hits
-        if chosen in ("answer", "both"):
-            content["answer"] = answer
-        return UTF8JSONResponse(content=content)
-
-    @app.get("/health")
-    def health() -> dict:
-        db_path = resolve_path(base_cfg, base_cfg["paths"]["meta_db"])
-        return {
-            "status": "ok",
-            "index_ready": db_path.is_file(),
-            "keep_in_memory": keep_model_loaded(base_cfg),
-            "model_loaded": model_is_loaded(),
-        }
-
-    @app.post("/knowledge/retrieve", response_model=KnowledgeRetrieveResponse)
-    def retrieve_knowledge(body: KnowledgeRetrieveRequest) -> UTF8JSONResponse:
-        return _knowledge_retrieve_response(body)
-
-    @app.post("/knowledge/query", response_model=KnowledgeQueryResponse)
-    def query_knowledge(body: KnowledgeQueryRequest) -> UTF8JSONResponse:
-        return _knowledge_query_response(body)
-
-    @app.post("/financial_report/retrieve", response_model=FilingRetrieveResponse)
-    def retrieve_financial_report(body: FilingRetrieveRequest) -> UTF8JSONResponse:
-        return _filing_retrieve_response(body)
-
-    @app.post("/financial_report/query", response_model=FilingQueryResponse)
-    def query_financial_report(body: FilingQueryRequest) -> UTF8JSONResponse:
-        return _filing_query_response(body)
-
-    @app.post("/investor_materials/retrieve", response_model=InvestorMaterialsRetrieveResponse)
-    def retrieve_investor_materials(body: InvestorMaterialsRetrieveRequest) -> UTF8JSONResponse:
-        return _investor_retrieve_response(body)
-
-    @app.post("/investor_materials/query", response_model=InvestorMaterialsQueryResponse)
-    def query_investor_materials(body: InvestorMaterialsQueryRequest) -> UTF8JSONResponse:
-        return _investor_query_response(body)
-
-    return app
-
-
-def serve(
-    host: str = "127.0.0.1",
-    port: int = 8100,
-    keep_model: bool | None = None,
-) -> None:
-    uvicorn.run(create_app(keep_model=keep_model), host=host, port=port)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="财报 RAG 查询接口")
-    parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认只接受本机访问")
-    parser.add_argument("--port", type=int, default=8100, help="监听端口，默认 8100")
-    parser.add_argument(
-        "--keep-model",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="向量模型是否常驻内存。不传则使用 embedding.keep_in_memory",
-    )
-    args = parser.parse_args()
-    serve(args.host, args.port, keep_model=args.keep_model)
-
-
-if __name__ == "__main__":
-    main()

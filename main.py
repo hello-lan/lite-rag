@@ -253,7 +253,7 @@ def query_investor_materials(
     _run_query(cfg, text, filt, output)
 
 
-@cli.command(help="启动查询接口，和 python api.py 是同一个服务。")
+@cli.command(help="启动服务（查询接口 + 管理台），和 python -m app 是同一个服务。")
 @click.option("--host", default="127.0.0.1", show_default=True, help="监听地址，默认只接受本机访问")
 @click.option("--port", type=click.IntRange(min=1, max=65535), default=8100, show_default=True, help="监听端口")
 @click.option(
@@ -263,7 +263,7 @@ def query_investor_materials(
     help="向量模型是否常驻内存。不传则使用 embedding.keep_in_memory",
 )
 def serve(host: str, port: int, keep_model: bool | None) -> None:
-    from api import serve as run_api
+    from app.main import serve as run_api
 
     run_api(host, port, keep_model=keep_model)
 

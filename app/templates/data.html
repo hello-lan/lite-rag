@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}数据浏览{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>数据浏览</h1>
+    <p>只读查看 sqlite 里的文档与 chunk 原文、元信息，以及 Chroma 里的向量条目。不会加载 embedding 模型。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <a class="button-link" href="/docs" target="_blank" rel="noopener">检索 / 问答接口 ↗</a>
+  </div>
+</div>
+
+<div class="tabs" role="tablist">
+  <button class="tab active" type="button" data-tab="docs" role="tab" aria-selected="true">文档</button>
+  <button class="tab" type="button" data-tab="sqlite" role="tab" aria-selected="false">chunk</button>
+  <button class="tab" type="button" data-tab="chroma" role="tab" aria-selected="false">向量</button>
+</div>
+
+<section id="panel-docs">
+  <div class="card">
+    <div class="toolbar">
+      <div class="field">
+        <label for="doc-scope">scope</label>
+        <select id="doc-scope">
+          <option value="financial_report">定期报告</option>
+          <option value="investor_materials">投资者材料</option>
+          <option value="knowledge">投资通识</option>
+        </select>
+      </div>
+      <div class="field" style="flex: 1; min-width: 220px">
+        <label for="doc-q">关键词（标题 / 文件名）</label>
+        <input id="doc-q" type="text" placeholder="例如 分众传媒">
+      </div>
+      <button class="primary" type="button" id="doc-search">查询</button>
+    </div>
+    <div class="muted small" id="doc-hint"></div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>文档</th><th>doc_type</th><th>公司</th><th class="num">chunk 数</th><th>chunk 区间</th><th></th></tr>
+      </thead>
+      <tbody id="doc-rows">
+        <tr><td colspan="6" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="panel-sqlite" class="hidden">
+  <div class="card">
+    <div class="toolbar">
+      <div class="field">
+        <label for="scope">scope</label>
+        <select id="scope">
+          <option value="financial_report">定期报告</option>
+          <option value="investor_materials">投资者材料</option>
+          <option value="knowledge">投资通识</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="doc_type">doc_type</label>
+        <select id="doc_type"><option value="">全部</option></select>
+      </div>
+      <div class="field">
+        <label for="stock_code">股票代码</label>
+        <input id="stock_code" type="text" maxlength="6" placeholder="6 位代码">
+      </div>
+      <div class="field" style="flex: 1; min-width: 220px">
+        <label for="q">关键词（原文 / 标题 / 文件名）</label>
+        <input id="q" type="text" placeholder="例如 毛利率">
+      </div>
+      <div class="field" style="max-width: 110px">
+        <label for="size">每页</label>
+        <input id="size" type="number" min="1" max="200" value="50">
+      </div>
+      <button class="primary" type="button" id="search">查询</button>
+    </div>
+    <div class="chip-row" id="active-filters"></div>
+    <div class="muted small" id="sqlite-hint"></div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead id="sqlite-head"></thead>
+      <tbody id="sqlite-rows">
+        <tr><td class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="actions">
+    <button type="button" id="prev">上一页</button>
+    <span class="muted small" id="page-info">-</span>
+    <button type="button" id="next">下一页</button>
+  </div>
+</section>
+
+<section id="panel-chroma" class="hidden">
+  <div class="grid chroma-layout">
+    <div class="card" style="margin: 0">
+      <h2>collection <span class="hint" id="chroma-path"></span></h2>
+      <div id="collection-list" class="muted small">加载中…</div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="toolbar" style="margin: 0">
+          <div class="field" style="flex: 1">
+            <label>当前 collection</label>
+            <div id="collection-title" class="muted small">未选择</div>
+          </div>
+          <button type="button" id="chroma-refresh">刷新</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>id</th><th>元信息</th><th>文本</th></tr></thead>
+          <tbody id="chroma-rows">
+            <tr><td colspan="3" class="empty">先在左侧选择一个 collection</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="actions">
+        <button type="button" id="chroma-prev">上一页</button>
+        <span class="muted small" id="chroma-page-info">-</span>
+        <button type="button" id="chroma-next">下一页</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="detail" class="detail-modal hidden">
+  <div class="panel">
+    <div class="panel-head">
+      <span id="detail-title">详情</span>
+      <button type="button" id="detail-close">关闭</button>
+    </div>
+    <div class="panel-body" id="detail-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/data.js"></script>
+{% endblock %}
