@@ -1,3 +1,4 @@
+/* 向量化入库页（index-build.html）：当前库状态与 stage: index 的任务卡片。 */
 (function () {
   "use strict";
 

@@ -234,29 +234,29 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
 
     todo: list[dict[str, Any]] = []
     if schema_error:
-        todo.append(_todo("err", "知识库定义无法读取", schema_error, {"label": "去查看", "href": "/fields"}))
+        todo.append(_todo("err", "知识库定义无法读取", schema_error, {"label": "去查看", "href": "/knowledge-base"}))
     elif schema_changes:
         todo.append(
             _todo(
                 "warn",
                 "知识库定义有变更待应用",
                 f"有 {schema_changes} 项变更待应用" + ("（含重建）" if schema_destructive else ""),
-                {"label": "去应用", "href": "/fields"},
+                {"label": "去应用", "href": "/knowledge-base"},
             )
         )
     if db["ready"] and db.get("error"):
         todo.append(
-            _todo("err", "sqlite 库无法读取", str(db["error"]), {"label": "去入库", "href": "/build"})
+            _todo("err", "sqlite 库无法读取", str(db["error"]), {"label": "去入库", "href": "/index-build"})
         )
     elif db["ready"] and db.get("missing_tables"):
         names = "、".join(db["missing_tables"])
         todo.append(
-            _todo("err", "sqlite 缺少 chunk 表", f"缺少 {names}，需要先应用知识库定义再导入", {"label": "去入库", "href": "/build"})
+            _todo("err", "sqlite 缺少 chunk 表", f"缺少 {names}，需要先应用知识库定义再导入", {"label": "去入库", "href": "/index-build"})
         )
     if bm25_missing:
         names = "、".join(bm25_missing)
         todo.append(
-            _todo("err", "BM25 缺失", f"缺少 {names} 的 BM25 文件，关键词检索不可用", {"label": "去入库", "href": "/build"})
+            _todo("err", "BM25 缺失", f"缺少 {names} 的 BM25 文件，关键词检索不可用", {"label": "去入库", "href": "/index-build"})
         )
     if chroma_mismatch:
         todo.append(
@@ -264,12 +264,12 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "err",
                 "向量条数与 sqlite 不一致",
                 f"sqlite {chunks} 个 chunk，Chroma {vector_total} 条向量",
-                {"label": "去入库", "href": "/build"},
+                {"label": "去入库", "href": "/index-build"},
             )
         )
     elif vector_unknown and chunks > 0:
         todo.append(
-            _todo("warn", "Chroma 向量条数未知", "读不到 collection 计数，请确认向量目录可读", {"label": "去浏览", "href": "/data"})
+            _todo("warn", "Chroma 向量条数未知", "读不到 collection 计数，请确认向量目录可读", {"label": "去浏览", "href": "/store-inspect"})
         )
     if split_missing:
         todo.append(
@@ -277,7 +277,7 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "block",
                 f"{split_missing} 份原始文件待切分",
                 "原始 PDF 比切分 JSON 多，先跑切分任务",
-                {"label": "去准备", "href": "/prepare"},
+                {"label": "去准备", "href": "/corpus-prepare"},
             )
         )
     if pending_docs:
@@ -286,7 +286,7 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "block",
                 f"{pending_docs} 份 JSON 待入库",
                 "预切分 JSON 还没有写入 sqlite / Chroma / BM25",
-                {"label": "去入库", "href": "/build"},
+                {"label": "去入库", "href": "/index-build"},
             )
         )
     if orphan_docs:
@@ -295,7 +295,7 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "warn",
                 f"{orphan_docs} 份文档已不在 JSON 目录",
                 "下次导入会删除这些文档的 chunk 和向量",
-                {"label": "去入库", "href": "/build"},
+                {"label": "去入库", "href": "/index-build"},
             )
         )
     if model_mismatch:
@@ -304,7 +304,7 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "warn",
                 "embedding 模型与库中记录不一致",
                 f"配置是 {model_name}，库里是 {'、'.join(sorted(db_models))}",
-                {"label": "去入库", "href": "/build"},
+                {"label": "去入库", "href": "/index-build"},
             )
         )
 
@@ -367,64 +367,64 @@ def status(cfg: dict, *, use_cache: bool = True) -> dict[str, Any]:
         verify_detail = f"BM25 {len(bm25)} / {len(bm25)} · 向量 {vector_total if vector_total is not None else '-'}"
 
     stages = [
-        _stage("schema", "知识库定义", schema_status, schema_metric, schema_detail, "/fields"),
-        _stage("prepare", "语料准备", prepare_status, prepare_metric, prepare_detail, "/prepare"),
-        _stage("index", "向量化入库", index_status, index_metric, index_detail, "/build"),
-        _stage("verify", "检索验证", verify_status, verify_metric, verify_detail, "/data"),
+        _stage("schema", "知识库定义", schema_status, schema_metric, schema_detail, "/knowledge-base"),
+        _stage("prepare", "语料准备", prepare_status, prepare_metric, prepare_detail, "/corpus-prepare"),
+        _stage("index", "向量化入库", index_status, index_metric, index_detail, "/index-build"),
+        _stage("verify", "检索验证", verify_status, verify_metric, verify_detail, "/store-inspect"),
     ]
 
     if schema_error:
         next_step = {
             "key": "schema",
             "label": "去查看",
-            "href": "/fields",
+            "href": "/knowledge-base",
             "reason": "知识库定义无法读取，先修正 schema.yaml",
         }
     elif schema_changes:
         next_step = {
             "key": "schema",
             "label": "去应用变更",
-            "href": "/fields",
+            "href": "/knowledge-base",
             "reason": f"知识库定义有 {schema_changes} 项变更待应用",
         }
     elif pdf_total == 0:
         next_step = {
             "key": "prepare",
             "label": "去准备",
-            "href": "/prepare",
+            "href": "/corpus-prepare",
             "reason": "还没有原始文件，先下载或上传",
         }
     elif split_missing:
         next_step = {
             "key": "prepare",
             "label": "去切分",
-            "href": "/prepare",
+            "href": "/corpus-prepare",
             "reason": f"{split_missing} 份原始文件还没有 JSON",
         }
     elif not db_ready:
-        next_step = {"key": "index", "label": "去入库", "href": "/build", "reason": "还没有入库，库是空的"}
+        next_step = {"key": "index", "label": "去入库", "href": "/index-build", "reason": "还没有入库，库是空的"}
     elif pending_docs:
         next_step = {
             "key": "index",
             "label": "去入库",
-            "href": "/build",
+            "href": "/index-build",
             "reason": f"{pending_docs} 份 JSON 待入库",
         }
     elif orphan_docs:
         next_step = {
             "key": "index",
             "label": "去入库",
-            "href": "/build",
+            "href": "/index-build",
             "reason": f"{orphan_docs} 份文档需要清理",
         }
     elif bm25_missing:
-        next_step = {"key": "index", "label": "去入库", "href": "/build", "reason": "BM25 缺失"}
+        next_step = {"key": "index", "label": "去入库", "href": "/index-build", "reason": "BM25 缺失"}
     elif chroma_mismatch:
-        next_step = {"key": "index", "label": "去入库", "href": "/build", "reason": "向量条数与 sqlite 不一致"}
+        next_step = {"key": "index", "label": "去入库", "href": "/index-build", "reason": "向量条数与 sqlite 不一致"}
     elif model_mismatch:
-        next_step = {"key": "index", "label": "去入库", "href": "/build", "reason": "embedding 模型与库中记录不一致"}
+        next_step = {"key": "index", "label": "去入库", "href": "/index-build", "reason": "embedding 模型与库中记录不一致"}
     else:
-        next_step = {"key": "verify", "label": "去验证", "href": "/data", "reason": "库已就绪，可以浏览 chunk 或调用查询接口"}
+        next_step = {"key": "verify", "label": "去验证", "href": "/store-inspect", "reason": "库已就绪，可以浏览 chunk 或调用查询接口"}
 
     payload = {
         "generated_at": time.time(),

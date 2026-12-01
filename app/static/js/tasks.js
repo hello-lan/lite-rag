@@ -1,4 +1,4 @@
-/* 任务卡片：把 /api/tasks 的参数定义渲染成表单，并提交给 /api/tasks/{id}。 */
+/* 任务卡片（corpus-prepare / index-build 共用）：把 /api/tasks 的参数定义渲染成表单，并提交给 /api/tasks/{id}。 */
 (function () {
   "use strict";
 

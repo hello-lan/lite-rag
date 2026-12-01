@@ -16,3 +16,4 @@ bm25_index.pkl
 corpus/raw/
 corpus/03_splited/
 *.pdf
+corpus

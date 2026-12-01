@@ -1,3 +1,4 @@
+/* 库内检视页（store-inspect.html）：文档、sqlite chunk、Chroma 向量的只读浏览。 */
 (function () {
   "use strict";
 

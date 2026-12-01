@@ -1,3 +1,4 @@
+/* 语料准备页（corpus-prepare.html）：PDF 上传与 stage: prepare 的任务卡片。 */
 (function () {
   "use strict";
 

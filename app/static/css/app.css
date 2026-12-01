@@ -198,6 +198,7 @@ pre,
   background: var(--panel);
   border-right: 1px solid var(--border);
   padding: 14px 10px;
+  min-width: 0;
 }
 
 .sidebar nav {
@@ -1602,4 +1603,319 @@ pre.text {
 
 .role-sqlite {
   color: var(--muted);
+}
+
+/* ---------- 知识库定义 ---------- */
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 22px 0 10px;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.section-head h2 .count {
+  margin-left: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-card {
+  margin-bottom: 0;
+}
+
+.sync-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sync-main h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.sync-main p {
+  margin: 4px 0 0;
+  max-width: 720px;
+}
+
+.sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-actions .badge {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.sync-detail {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.sync-detail > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sync-detail[open] > summary {
+  color: var(--text);
+}
+
+.sync-path {
+  margin: 12px 0 0;
+  word-break: break-all;
+}
+
+button.danger {
+  border-color: var(--err);
+  color: var(--err);
+  background: transparent;
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--err);
+  border-color: var(--err);
+  color: #fff;
+}
+
+.kb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kb-list > .card {
+  margin-bottom: 0;
+}
+
+.kb-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.kb-head-main {
+  min-width: 0;
+}
+
+.kb-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kb-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.kb-scope {
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.kb-purpose {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 720px;
+}
+
+.kb-metrics {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  flex: none;
+}
+
+.kb-metric {
+  text-align: right;
+}
+
+.kb-metric b {
+  display: block;
+  font-size: 20px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-metric span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.kb-section {
+  margin-top: 16px;
+}
+
+.kb-section h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.kb-section .chip-row {
+  margin-top: 0;
+}
+
+.field-table td:first-child,
+.field-table th:first-child {
+  width: 32%;
+}
+
+.field-name {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 150px;
+}
+
+.field-name b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field-name code {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.field-role {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.role-pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.role-pill.role-meta {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: transparent;
+}
+
+.role-pill.role-embed {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: transparent;
+}
+
+.role-pill.role-sqlite {
+  color: var(--muted);
+}
+
+.field-constraint {
+  white-space: normal;
+  min-width: 200px;
+}
+
+.value-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.value-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.kb-storage {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.kb-storage > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.kb-storage[open] > summary {
+  color: var(--text);
+}
+
+.kb-storage .kv {
+  margin: 12px 0 0;
+}
+
+@media (max-width: 720px) {
+  .kb-head {
+    flex-direction: column;
+  }
+
+  .kb-metrics {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 24px;
+  }
+
+  .kb-metric {
+    text-align: left;
+  }
+
+  .sync-actions {
+    width: 100%;
+  }
+
+  .field-table td:first-child,
+  .field-table th:first-child {
+    width: auto;
+  }
 }

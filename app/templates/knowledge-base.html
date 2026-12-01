@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}知识库定义{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>知识库定义</h1>
+    <p>看清楚每套知识库收录什么、能按什么条件检索，以及配置改动有没有同步到线上库。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <button id="refresh" type="button">重新检查</button>
+  </div>
+</div>
+
+<section class="card sync-card" aria-live="polite">
+  <div class="sync-head">
+    <div class="sync-main">
+      <h2>结构同步</h2>
+      <p class="muted small" id="sync-desc">正在对比配置文件与数据库结构…</p>
+    </div>
+    <div class="sync-actions">
+      <span class="badge" id="plan-badge">检查中</span>
+      <button class="primary" id="apply" type="button" disabled>同步到数据库</button>
+      <button class="danger" id="reset" type="button" hidden>重建知识库</button>
+    </div>
+  </div>
+
+  <div id="stale-note" class="notice warn small" hidden>
+    <b>查询接口还是旧结构。</b>新字段已在配置里生效，但接口文档和筛选参数要重启服务（<span class="mono">python -m app</span>）后才会更新。
+  </div>
+
+  <details class="sync-detail" id="sync-detail" hidden>
+    <summary>查看变更明细 <span class="muted small" id="plan-count"></span></summary>
+    <pre class="plan" id="plan-lines"></pre>
+  </details>
+
+  <p class="muted small sync-path">
+    配置文件 <span class="mono" id="schema-path">schema.yaml</span>
+    <span aria-hidden="true">·</span>
+    检查于 <span id="sync-time">—</span>
+  </p>
+</section>
+
+<div class="section-head">
+  <h2>知识库清单<span class="count" id="scope-count"></span></h2>
+</div>
+
+<div id="scope-list" class="kb-list" aria-busy="true">
+  <section class="card"><div class="skeleton-row"></div></section>
+  <section class="card"><div class="skeleton-row"></div></section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/knowledge-base.js"></script>
+{% endblock %}

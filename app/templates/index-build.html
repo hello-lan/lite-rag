@@ -8,7 +8,7 @@
     <p>把 <span class="mono">corpus/03_splited</span> 里的 JSON 写入 sqlite、Chroma 和 BM25。存到哪张表、哪个向量库，由「知识库定义」里的规则推导。</p>
   </div>
   <div class="actions" style="margin: 0">
-    <a class="button-link" href="/fields">查看知识库定义</a>
+    <a class="button-link" href="/knowledge-base">查看知识库定义</a>
     <button id="refresh" type="button">刷新</button>
   </div>
 </div>
@@ -52,5 +52,5 @@
 
 {% block scripts %}
 <script src="/static/js/tasks.js"></script>
-<script src="/static/js/build.js"></script>
+<script src="/static/js/index-build.js"></script>
 {% endblock %}

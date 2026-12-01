@@ -69,7 +69,7 @@ def create_app(keep_model: bool | None = None) -> FastAPI:
     app.include_router(build_query_router(state))
     app.include_router(build_pipeline_router(state))
     app.include_router(build_data_router(state))
-    app.include_router(build_pages_router(state))
+    app.include_router(build_pages_router())
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

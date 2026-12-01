@@ -1,3 +1,4 @@
+/* RAG 问答页（rag-qa.html）：调用 /<scope>/query，展示回答与命中的 chunk。 */
 (function () {
   "use strict";
 

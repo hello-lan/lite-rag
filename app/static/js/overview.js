@@ -1,3 +1,4 @@
+/* 概览页（overview.html）：流水线驾驶舱、关键指标、知识库明细与最近任务。 */
 (function () {
   "use strict";
 
@@ -65,7 +66,7 @@
       list.innerHTML = `<div class="todo-empty">
           <b>全部就绪</b>
           <p>没有待处理项，可以去库内检视看数据，或到 RAG 问答验证效果。</p>
-          <a class="todo-action" href="/data">去验证</a>
+          <a class="todo-action" href="/store-inspect">去验证</a>
         </div>`;
       return;
     }
