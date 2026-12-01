@@ -385,11 +385,11 @@
     try {
       const health = await RAG.get("/health");
       const parts = [];
-      parts.push(health.index_ready ? "索引就绪" : "索引缺失");
+      parts.push(health.index_ready ? "库已就绪" : "库未就绪");
       parts.push(
         health.model_loaded ? "模型常驻" : health.keep_in_memory ? "模型待加载" : "模型按需"
       );
-      if (health.index_busy) parts.push("索引更新中");
+      if (health.index_busy) parts.push("入库中");
       pill.textContent = parts.join(" · ");
       pill.className = `health-pill ${health.index_busy ? "busy" : ""}`;
       pill.title = health.active_job

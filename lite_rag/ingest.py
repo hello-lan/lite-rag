@@ -386,11 +386,11 @@ def ingest_split_documents(
     if bm25_only:
         if not db_path.exists():
             raise SystemExit(
-                "还没有索引数据库。先运行 python main.py schema apply 建表，再入库。"
+                "还没有数据库。先运行 python main.py schema apply 建表，再入库。"
             )
         if not schema_is_current(db_path):
             raise SystemExit(
-                "索引结构与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
+                "知识库定义与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
                 "确认后用 python main.py schema apply 应用。"
             )
         conn = connect_db(db_path)
@@ -402,10 +402,10 @@ def ingest_split_documents(
         return
 
     if not db_path.exists():
-        raise SystemExit("还没有索引数据库。先运行 python main.py schema apply 建表，再入库。")
+        raise SystemExit("还没有数据库。先运行 python main.py schema apply 建表，再入库。")
     if not schema_is_current(db_path):
         raise SystemExit(
-            "索引结构与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
+            "知识库定义与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
             "确认后用 python main.py schema apply 应用。"
         )
     client = _chroma_client(cfg)
@@ -464,7 +464,7 @@ def reembed_vectors(cfg: dict, *, force: bool) -> None:
         raise SystemExit(f"没有找到 {db_path}，请先运行 python main.py ingest-split")
     if not schema_is_current(db_path):
         raise SystemExit(
-            "索引结构与 schema.yaml 不一致。先运行 python main.py schema check，"
+            "知识库定义与 schema.yaml 不一致。先运行 python main.py schema check，"
             "确认后用 python main.py schema apply 应用。"
         )
     conn = connect_db(db_path)

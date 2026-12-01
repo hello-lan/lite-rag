@@ -73,6 +73,8 @@
       badge.className = "muted small";
       badge.textContent = "结构已与 schema.yaml 一致";
     }
+    const stale = el("stale-note");
+    if (stale) stale.hidden = !data.models_stale;
     el("plan-lines").textContent = (plan.lines || []).join("\n") || "没有差异";
     el("apply").hidden = plan.destructive;
     el("reset").hidden = !plan.destructive;

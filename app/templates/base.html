@@ -28,13 +28,8 @@
   <div class="layout">
     <aside class="sidebar">
       <nav aria-label="主导航">
-        {% for group in nav_groups %}
-        <div class="nav-group">
-          <div class="nav-group-label">{{ group.label }}</div>
-          {% for item in group["items"] %}
-          <a class="nav-item{% if item.active %} active{% endif %}" href="{{ item.path }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
-          {% endfor %}
-        </div>
+        {% for item in nav_items %}
+        <a class="nav-item{% if item.active %} active{% endif %}" href="{{ item.path }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
         {% endfor %}
       </nav>
     </aside>

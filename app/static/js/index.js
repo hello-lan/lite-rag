@@ -64,7 +64,7 @@
     if (!todo || !todo.length) {
       list.innerHTML = `<div class="todo-empty">
           <b>全部就绪</b>
-          <p>没有待处理项，可以去数据浏览或查询接口验证效果。</p>
+          <p>没有待处理项，可以去库内检视看数据，或到 RAG 问答验证效果。</p>
           <a class="todo-action" href="/data">去验证</a>
         </div>`;
       return;
@@ -111,7 +111,7 @@
     const keys = Object.keys(scopes);
     el("db-path").textContent = db && db.ready ? db.path : "未建库";
     if (!keys.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有索引数据</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有入库数据</td></tr>';
       return;
     }
     tbody.innerHTML = keys
@@ -164,7 +164,7 @@
           <td class="mono">${RAG.escape(item.name)}</td>
           <td>${(item.doc_types || []).map((t) => `<span class="badge">${RAG.escape(t)}</span>`).join(" ") || "-"}</td>
           <td class="num">${item.count === null ? "-" : RAG.fmtNum(item.count)}</td>
-          <td>${item.configured ? "schema 内" : '<span class="muted">库里有、schema 没有</span>'}</td>
+          <td>${item.configured ? "已定义" : '<span class="muted">库里有、定义里没有</span>'}</td>
         </tr>`
       )
       .join("");

@@ -47,7 +47,11 @@
       const group = document.createElement("div");
       group.className = "form-grid filter-group";
       group.id = `filters-${scope.name}`;
-      const fields = (scope.fields || []).filter((field) => field.role === "meta");
+      // 只渲染运行中的接口认识的字段：schema.yaml 改了但没重启时，
+      // 新字段在请求模型里还不存在，传上去会被 422 拒绝。
+      const fields = (scope.fields || []).filter(
+        (field) => field.role === "meta" && field.active !== false
+      );
       let inner = "";
       if ((scope.types || []).length) {
         const options = scope.types
@@ -289,6 +293,8 @@
         state.docTypeLabel[item.value] = item.label;
       });
     });
+    const stale = el("stale-note");
+    if (stale) stale.hidden = !data.models_stale;
     renderScopes();
     renderFilters();
   }

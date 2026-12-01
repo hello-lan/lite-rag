@@ -2,7 +2,7 @@
 #
 # kind: script  = 执行 command（argv 列表，永不拼 shell）
 #       builtin = 由程序内置实现，见 builtin
-# stage: 页面分组，prepare = 数据准备，index = 索引构建
+# stage: 页面分组，prepare = 语料准备，index = 向量化入库
 # params: 页面表单与 CLI 共用的参数定义
 #   type: text | int | float | bool | codes | enum
 #   flag: 传给命令的参数名，例如 --stock
@@ -74,7 +74,7 @@ tasks:
 
   - id: ingest
     stage: index
-    label: 导入索引
+    label: 导入并向量化
     kind: builtin
     builtin: ingest
     params:
@@ -94,8 +94,8 @@ tasks:
 
   - id: schema_apply
     stage: index
-    label: 应用结构
+    label: 应用知识库定义
     kind: builtin
     builtin: schema_apply
     params:
-      reset: {label: 结构不兼容时清空重建, type: bool}
+      reset: {label: 不兼容时清空并重建, type: bool}

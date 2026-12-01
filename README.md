@@ -19,17 +19,17 @@ corpus/03_splited/                  已经切好的 JSON，入库时只做嵌入
 corpus/tangchao/               唐朝书房原文
 corpus/BRK-Annual-Meeting/     伯克希尔股东大会记录
 models/bge-m3/               本地 BGE-M3 模型
-data/                        入库生成的索引：meta.db（三套 chunks 表）、三套 BM25、chroma/
+data/                        入库生成的产物：meta.db（三套 chunks 表）、三套 BM25、chroma/
 data/runs/index.jsonl        任务运行记录，Web 与 CLI 共用，重启不丢
 config.yaml                  模型、召回条数、运行时路径、大模型
-schema.yaml                  索引结构：每套语料的字段与去向（唯一来源）
+schema.yaml                  知识库定义：每套语料的字段与去向（唯一来源）
 tasks.yaml                   任务：采集 / 切分 / 导入 / 重算，一条任务一条命令
 main.py                      命令行入口：schema、task、status、ingest-split、query-*、reembed、serve
-app/                         服务：查询接口、任务接口、数据浏览、管理页面
+app/                         服务：查询接口、任务接口、库内检视、管理页面
   api/                       query、pipeline、data、pages 四组路由
   services/                  上传与只读浏览（下载/切分/导入已迁到 scripts + tasks.yaml）
   templates/ static/         Jinja2 页面、原生 JS 和 CSS
-lite_rag/                    索引、检索、回答；只导入已切分 JSON
+lite_rag/                    知识库、检索、回答；只导入已切分 JSON
   schema.py                  schema.yaml 的加载、校验、DDL 差异
   tasks.py                   tasks.yaml 的加载、argv 构建、子进程与内置动作
   runner.py                  任务队列、进度、取消、运行记录
@@ -73,7 +73,7 @@ python main.py ingest-split --check
 
 内存紧张时，把 `config.yaml` 里的 `embedding.model_name` 临时改成 `BAAI/bge-small-zh-v1.5`，确认流程后再换回 `BAAI/bge-m3`，并执行 `python main.py reembed`。
 
-## 索引结构（`schema.yaml`）
+## 知识库定义（`schema.yaml`）
 
 改一个字段不用再动五六处：表、collection、BM25 文件名、可筛选字段、索引和正文列全部从 `schema.yaml` 推导。文件里只写每套语料的字段和去向（`role`）：
 
@@ -99,9 +99,11 @@ python main.py schema apply --reset  # 删列、改类型、改正文列名时�
 
 `schema apply` 之后如果新增了 `role: meta` 字段，再跑一次 `python main.py ingest-split` 会给旧 chunk 补齐 Chroma metadata（只写元数据，不重算向量）。加一整套语料就复制一块改键名，再加一条 `tasks.yaml` 和脚本，不需要改 Python 业务代码。
 
+管理台「知识库定义」页每次打开都会重新比对文件：改完 `schema.yaml` 直接回来点「重新检查」就能看到差异，不用重启服务。表结构、BM25、collection、导入和检索都按新文件走。唯一要重启的是查询接口的请求 / 响应模型——`/financial_report/query` 这类接口的字段校验和 `/docs` 在服务启动时按 `schema.yaml` 生成，加字段或加语料后页面会提示重启（`python -m app`）；重启前新字段不会出现在筛选控件里，也不会被接口接受。
+
 ## 任务（`tasks.yaml`）
 
-数据准备和索引构建从“页面写死的按钮”变成声明式任务。一条任务 = 一条命令 + 参数 + 产出：
+语料准备和向量化入库从“页面写死的按钮”变成声明式任务。一条任务 = 一条命令 + 参数 + 产出：
 
 ```yaml
 tasks:
@@ -249,6 +251,8 @@ python main.py serve --host 127.0.0.1 --port 8100
 
 `embedding.keep_in_memory` 控制向量模型是否常驻。设为 `true` 时，服务启动就加载模型，后续请求直接编码；设为 `false` 时，每次向量检索临时加载，请求结束后释放。启动参数可以覆盖配置：`python main.py serve --keep-model` 或 `python main.py serve --no-keep-model`。`GET /health` 会返回 `keep_in_memory` 和 `model_loaded`。
 
+开发时加 `--reload`（`python -m app --reload` 或 `python main.py serve --reload`），改完 Python 文件后 uvicorn 会自动重启。重启会重新导入应用，`--keep-model` 的覆盖值会一起保留；因此 keep_model 为 `true` 时每次重启都会重新加载向量模型。
+
 默认只监听本机的 `8100` 端口。knowledge、financial_report、investor_materials 是三套接口，路径已经分开，请求体里不再传 `collection`。把另一套的筛选字段写进来会返回 422。
 
 `POST /knowledge/retrieve` 和 `POST /knowledge/query` 只查投资通识。可选筛选是 `doc_type`、`figure`、`occasion` 和 `year`。目前 `doc_type` 只有 `investment_theory`。`figure` 是 `唐朝`、`buffett`、`munger`；`occasion` 是 `letter`、`meeting`、`speech`、`article`。不传表示该层不限制。
@@ -257,7 +261,7 @@ python main.py serve --host 127.0.0.1 --port 8100
 
 `POST /investor_materials/retrieve` 和 `POST /investor_materials/query` 只查投资者材料。可选筛选是 `doc_type`、`stock_name`、`stock_code` 和 `year`。`doc_type` 是 `ir_qa`、`ir_activities`、`research`、`news`。
 
-`question` 必填且不能为空白。`mode` 只能是 `hybrid`、`bm25` 或 `vector`，`top_k` 必须是大于 0 的整数。不传时分别使用 `retrieval.mode` 和 `retrieval.top_k`。字段说明见 `http://127.0.0.1:8100/docs`。`GET /health` 返回服务是否在运行，以及索引文件是否存在。
+`question` 必填且不能为空白。`mode` 只能是 `hybrid`、`bm25` 或 `vector`，`top_k` 必须是大于 0 的整数。不传时分别使用 `retrieval.mode` 和 `retrieval.top_k`。字段说明见 `http://127.0.0.1:8100/docs`。`GET /health` 返回服务是否在运行，以及库文件是否存在。
 
 各语料的 `/retrieve` 只返回命中，不调用大模型。对应的 `/query` 用 `output` 选择返回内容：`hits` 只返回命中，`answer` 只返回回答，`both` 两者都返回。不传 `output` 时看 `llm.enabled`：`true` 相当于 `both`，`false` 相当于 `hits`。
 
@@ -272,22 +276,22 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 ## 管理台
 
-浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏按「总览 → 索引结构 → 数据准备 → 索引构建 → 检索验证」组织，每个流程页顶部有同一条流程条，底部有下一步入口。
+浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏是一层列表：「概览 → 知识库定义 → 语料准备 → 向量化入库 → 库内检视 → RAG 问答」；流程页顶部有「知识库定义 → 语料准备 → 向量化入库 → 检索验证」四个阶段的流程条，底部有下一步入口。
 
 | 页面 | 作用 |
 |------|------|
-| 概览 | 流水线驾驶舱：索引结构 / 数据准备 / 索引构建 / 检索验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「索引明细」里 |
-| 索引结构 | 只读渲染 `schema.yaml`、字段去向、DDL 差异；「应用结构」与「重置并应用」分别对应 `schema apply` 和 `--reset` |
-| 数据准备 | `tasks.yaml` 里 `stage: prepare` 的任务卡片（年报下载、投关记录下载、切分），外加内置 PDF 上传；参数表单按 `tasks.yaml` 生成 |
-| 索引构建 | `stage: index` 的任务（导入索引、重算向量），当前 sqlite / BM25 状态和最近运行 |
-| 数据浏览 | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
+| 概览 | 流水线驾驶舱：知识库定义 / 语料准备 / 向量化入库 / 检索验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「知识库明细」里 |
+| 知识库定义 | 只读渲染 `schema.yaml`、字段去向、DDL 差异；改完文件点「重新检查」即可，不用重启；「应用结构」与「重置并应用」分别对应 `schema apply` 和 `--reset` |
+| 语料准备 | `tasks.yaml` 里 `stage: prepare` 的任务卡片（年报下载、投关记录下载、切分），外加内置 PDF 上传；参数表单按 `tasks.yaml` 生成 |
+| 向量化入库 | `stage: index` 的任务（导入并向量化、重算向量），当前 sqlite / BM25 状态和最近运行 |
+| 库内检视 | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
 | RAG 问答 | 选语料和筛选条件提问，调用对应的 `/query` 接口；筛选控件由 `/api/schema` 生成 |
 
-打开概览就能看到当前卡在哪一步：结构有差异（或还没建表）时引导去应用结构；没有 PDF 时引导去准备；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去构建；都就绪后引导去数据浏览验证。
+打开概览就能看到当前卡在哪一步：结构有差异（或还没建表）时引导去应用结构；没有 PDF 时引导去准备；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去入库；都就绪后引导去库内检视看数据、到 RAG 问答验证效果。
 
 下载、切分、导入、重算向量、应用结构都放进后台任务队列，串行执行。页面顶部的任务横幅会显示服务端正在跑的任务，右下角面板显示完整进度和日志，可以取消；离开页面任务会继续跑。任务运行记录写在 `data/runs/index.jsonl`，服务重启后仍能看到历史。
 
-导入或重算向量期间查询接口返回 503（detail 为「索引正在更新…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
+导入或重算向量期间查询接口返回 503（detail 为「向量化入库正在进行…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
 
 上传的文件放到 `corpus/01_raw/annual_reports/<代码>/`，文件名建议 `<代码>_<标题>_<年份>.pdf`；切分脚本从目录和文件名推断股票代码与报告期。同名文件默认拒绝，勾选覆盖才会替换。
 
@@ -296,7 +300,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 - `GET /api/pipeline/status`（`?refresh=1` 跳过 4 秒缓存）
 - `POST /financial_report/query`、`POST /investor_materials/query`、`POST /knowledge/query`（RAG 问答页使用）
 - `GET /api/tasks`、`POST /api/tasks/{task_id}`（body 为 `{"values": {...}}`）
-- `GET /api/schema`（字段元数据、表 / collection / BM25 推导结果、DDL 差异）
+- `GET /api/schema`（字段元数据、表 / collection / BM25 推导结果、DDL 差异；每次都重新比对 `schema.yaml`，`models_stale` 表示查询接口模型还是启动时的版本）
 - `POST /api/upload`
 - `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`
 - `GET /api/runs`
@@ -323,4 +327,4 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 几十到上百份文档可以在单机上跑。这个结构不面向百万级文档，也不面向高并发在线服务。Chroma 存向量和同一套元信息；回答和重算向量都以 sqlite 里的原文为准。
 
-管理台没有鉴权，只适合本机或内网使用，默认只监听 `127.0.0.1`。数据准备、导入、重算与结构应用串行执行，只有一个工作线程；运行中的任务在内存里，历史记录追加到 `data/runs/index.jsonl`。
+管理台没有鉴权，只适合本机或内网使用，默认只监听 `127.0.0.1`。语料准备、导入、重算与结构应用串行执行，只有一个工作线程；运行中的任务在内存里，历史记录追加到 `data/runs/index.jsonl`。

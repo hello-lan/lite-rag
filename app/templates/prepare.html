@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}数据准备{% endblock %}
+{% block title %}语料准备{% endblock %}
 
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>数据准备</h1>
-    <p>采集与切分都来自 <span class="mono">tasks.yaml</span>：每张卡片就是一条命令，页面上填的参数会原样拼成 argv。也可以直接 <span class="mono">python main.py task run &lt;id&gt;</span>。</p>
+    <h1>语料准备</h1>
+    <p>采集、切分这些任务都来自 <span class="mono">tasks.yaml</span>：每张卡片就是一条命令，页面上填的参数会原样拼成 argv。也可以直接 <span class="mono">python main.py task run &lt;id&gt;</span>。</p>
   </div>
   <div class="actions" style="margin: 0">
     <button id="refresh" type="button">刷新</button>
@@ -36,7 +36,7 @@
 </section>
 
 <section class="card">
-  <h2>采集与切分 <span class="hint">stage: prepare</span></h2>
+  <h2>语料准备任务 <span class="hint">stage: prepare</span></h2>
   <div class="task-grid" id="task-grid">
     <div class="skeleton-row"></div>
   </div>

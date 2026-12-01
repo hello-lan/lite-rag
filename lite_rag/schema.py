@@ -1,4 +1,4 @@
-"""索引结构：schema.yaml 是唯一来源。
+"""知识库定义：schema.yaml 是唯一来源。
 
 一条 chunk 由若干字段组成，每个字段标一个去向（role）：
 
@@ -16,7 +16,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import yaml
 
@@ -270,6 +270,40 @@ class Schema:
 # ------------------------------------------------------------------ 加载与校验
 
 _CACHE: Schema | None = None
+# 缓存对应文件的 (路径, mtime_ns, 大小)。用户直接编辑 schema.yaml 时，下一次
+# 读取就能发现变化，不必重启服务。
+_STAMP: tuple[str, int, int] | None = None
+_LISTENERS: list[Callable[[Schema], None]] = []
+_NOTIFYING = False
+
+
+def on_reload(callback: Callable[[Schema], None]) -> None:
+    """注册「结构重新读盘」后的回调，用来刷新各模块自己缓存的派生常量。"""
+    if callback not in _LISTENERS:
+        _LISTENERS.append(callback)
+
+
+def _notify(loaded: Schema) -> None:
+    global _NOTIFYING
+    if _NOTIFYING:
+        return
+    _NOTIFYING = True
+    try:
+        for callback in list(_LISTENERS):
+            try:
+                callback(loaded)
+            except Exception:  # noqa: BLE001 - 派生常量刷新失败不该拖垮读结构
+                log.debug("刷新 schema 派生常量失败", exc_info=True)
+    finally:
+        _NOTIFYING = False
+
+
+def _file_stamp(target: Path) -> tuple[str, int, int] | None:
+    try:
+        info = target.stat()
+    except OSError:
+        return None
+    return (str(target), info.st_mtime_ns, info.st_size)
 
 
 def _resolve_schema_path(path: Path | str | None) -> Path:
@@ -377,21 +411,35 @@ def parse_schema(data: Any, *, path: Path | None = None) -> Schema:
     return Schema(scopes=scopes, path=path or (ROOT / DEFAULT_SCHEMA_PATH))
 
 
-def load_schema(path: Path | str | None = None, *, refresh: bool = False) -> Schema:
-    """读取 schema.yaml。默认缓存，refresh=True 时重新读盘。"""
-    global _CACHE
-    if _CACHE is not None and not refresh and path is None:
-        return _CACHE
-    target = _resolve_schema_path(path)
+def _read_schema(target: Path) -> Schema:
     if not target.is_file():
         raise SchemaError(f"找不到结构配置: {target}")
     try:
         loaded = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise SchemaError(f"schema.yaml 不是合法 YAML: {exc}") from exc
-    schema = parse_schema(loaded, path=target)
-    if path is None:
-        _CACHE = schema
+    return parse_schema(loaded, path=target)
+
+
+def load_schema(path: Path | str | None = None, *, refresh: bool = False) -> Schema:
+    """读取 schema.yaml。
+
+    默认缓存，但每次都会比对文件的 mtime 和大小：手动改完文件，下一次调用
+    （页面「重新检查」、schema check / apply、下一次导入）就能拿到新结构，
+    不需要重启服务。``refresh=True`` 无条件重读。
+    """
+    global _CACHE, _STAMP
+    if path is not None:
+        # 显式指定路径时只读不缓存，避免影响配置文件对应的全局缓存。
+        return _read_schema(_resolve_schema_path(path))
+    target = _resolve_schema_path(None)
+    stamp = _file_stamp(target)
+    if _CACHE is not None and not refresh and stamp is not None and stamp == _STAMP:
+        return _CACHE
+    schema = _read_schema(target)
+    _CACHE = schema
+    _STAMP = stamp
+    _notify(schema)
     return schema
 
 

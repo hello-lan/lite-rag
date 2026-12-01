@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}数据浏览{% endblock %}
+{% block title %}库内检视{% endblock %}
 
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>数据浏览</h1>
-    <p>只读查看 sqlite 里的文档与 chunk 原文、元信息，以及 Chroma 里的向量条目。不会加载 embedding 模型。</p>
+    <h1>库内检视</h1>
+    <p>直接翻开库里已入库的数据：sqlite 里的文档与 chunk 原文、元信息，以及 Chroma 里的向量条目。只读，不会加载 embedding 模型。</p>
   </div>
   <div class="actions" style="margin: 0">
     <a class="button-link" href="/docs" target="_blank" rel="noopener">检索 / 问答接口 ↗</a>

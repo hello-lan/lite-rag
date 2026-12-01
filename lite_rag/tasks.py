@@ -451,7 +451,14 @@ def run_builtin(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> Any:
             rebuild_all_bm25(conn, cfg)
         finally:
             conn.close()
-        return {"rebuilt": rebuilt}
+        # 让本进程立刻按新结构工作（页面「重新检查」、检索、导入都读这里）。
+        loaded = schema_mod.reload_schema()
+        job.log("结构已应用：" + "、".join(f"{name} {len(item.fields)} 字段" for name, item in loaded.scopes.items()))
+        job.log(
+            "查询接口的请求 / 响应模型在服务启动时按 schema.yaml 生成，"
+            "改了字段或新增语料需要重启服务（python -m app）后才会更新 /docs 与校验。"
+        )
+        return {"rebuilt": rebuilt, "scopes": list(loaded.names)}
     raise TaskError(f"不认识的内置任务: {task.builtin}")
 
 

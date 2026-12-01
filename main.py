@@ -102,7 +102,7 @@ _OUTPUT_OPTION = click.option(
 )
 
 
-@cli.command("ingest-split", help="把已切分的 JSON 嵌入并写入索引。默认读取配置里的 paths.split_dir。")
+@cli.command("ingest-split", help="把已切分的 JSON 嵌入并入库。默认读取配置里的 paths.split_dir。")
 @click.option("--force", is_flag=True, help="即使文本和元信息没变，也重新嵌入并写入")
 @click.option("--check", is_flag=True, help="只校验 JSON，不下载模型，也不写数据库")
 @click.option("--bm25-only", is_flag=True, help="不读 JSON，只按 sqlite 里的原文重建 BM25")
@@ -120,12 +120,12 @@ def ingest_split(force: bool, check: bool, bm25_only: bool, split_dir: Path | No
     )
 
 
-@cli.group("schema", help="查看和应用 schema.yaml 的结构变更。")
+@cli.group("schema", help="查看和应用知识库定义（schema.yaml）的变更。")
 def schema_group() -> None:
     pass
 
 
-@schema_group.command("check", help="只对比结构，不写数据库。")
+@schema_group.command("check", help="只对比知识库定义，不写数据库。")
 def schema_check() -> None:
     cfg = load_config()
     db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
@@ -134,8 +134,8 @@ def schema_check() -> None:
         click.echo(line)
 
 
-@schema_group.command("apply", help="执行结构变更。删列、改类型需要 --reset。")
-@click.option("--reset", is_flag=True, help="结构不兼容时清空现有 chunk、BM25 与向量后重建")
+@schema_group.command("apply", help="执行知识库定义的变更。删字段、改类型需要 --reset。")
+@click.option("--reset", is_flag=True, help="不兼容时清空现有 chunk、BM25 与向量后重建")
 def schema_apply(reset: bool) -> None:
     cfg = load_config()
     db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
@@ -149,10 +149,10 @@ def schema_apply(reset: bool) -> None:
     rebuilt = schema_module.apply_ddl(db_path, reset=reset)
     client = store.open_chroma(cfg)
     store.ensure_collections(client, cfg)
-    click.echo("结构已应用。" + ("（旧数据已清空，请重新入库）" if rebuilt else ""))
+    click.echo("知识库定义已应用。" + ("（旧数据已清空，请重新入库）" if rebuilt else ""))
 
 
-@cli.command("init-index", help="按 schema.yaml 建表、建 collection、初始化 BM25。")
+@cli.command("init-index", help="按知识库定义建表、建 collection、初始化 BM25。")
 def init_index() -> None:
     cfg = load_config()
     db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
@@ -164,7 +164,7 @@ def init_index() -> None:
         conn.close()
     client = store.open_chroma(cfg)
     store.ensure_collections(client, cfg)
-    click.echo(f"已按 schema.yaml 初始化 {len(schema_module.scopes())} 个语料：{'、'.join(schema_module.scopes())}")
+    click.echo(f"已按知识库定义初始化 {len(schema_module.scopes())} 个语料：{'、'.join(schema_module.scopes())}")
 
 
 def _parse_pairs(items: tuple[str, ...]) -> dict[str, str]:
@@ -463,10 +463,11 @@ def query_investor_materials(
     default=None,
     help="向量模型是否常驻内存。不传则使用 embedding.keep_in_memory",
 )
-def serve(host: str, port: int, keep_model: bool | None) -> None:
+@click.option("--reload", is_flag=True, help="代码变更后自动重启，仅用于开发")
+def serve(host: str, port: int, keep_model: bool | None, reload: bool) -> None:
     from app.main import serve as run_api
 
-    run_api(host, port, keep_model=keep_model)
+    run_api(host, port, keep_model=keep_model, reload=reload)
 
 
 @cli.command(help="按 sqlite 中的 chunk 原文重算向量并重建 Chroma。BM25 和原文都不动。")

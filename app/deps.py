@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
-from lite_rag.meta import SCOPES
+from lite_rag import meta as meta_mod
 from lite_rag.runner import JobManager
 
 
@@ -20,4 +20,5 @@ class AppState:
 
     @property
     def scopes(self) -> tuple[str, ...]:
-        return SCOPES
+        # 读 meta 模块的当前值：schema.yaml 改动后（不重启）也能立刻反映。
+        return meta_mod.SCOPES

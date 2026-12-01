@@ -32,6 +32,20 @@ _SCHEMA = schema_mod.load_schema()
 Mode = Literal["hybrid", "bm25", "vector"]
 Output = Literal["hits", "answer", "both"]
 
+
+def models_stale() -> bool:
+    """启动后 schema.yaml 是否又改过。
+
+    请求 / 响应模型是 import 时按 schema.yaml 生成的，改了字段或加语料以后，
+    ``/docs`` 和 422 校验仍是旧结构，需要重启服务。返回 True 表示页面该提示。
+    """
+    try:
+        current = schema_mod.load_schema()
+    except schema_mod.SchemaError:
+        return False
+    # 只比结构本身：路径不同不算变更（测试、临时文件都会换路径）。
+    return current.scopes != _SCHEMA.scopes
+
 MODE_LABELS = {
     "hybrid": "混合检索（BM25 + 向量）",
     "bm25": "BM25 关键词检索",
@@ -354,6 +368,7 @@ __all__ = [
     "FILING_HIT_KEYS",
     "INVESTOR_HIT_KEYS",
     "SCOPE_MODELS",
+    "models_stale",
     "RetrieveBody",
     "QueryBody",
     "normalize_hit_fields",

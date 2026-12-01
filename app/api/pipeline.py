@@ -184,7 +184,7 @@ def build_pipeline_router(state: AppState) -> APIRouter:
             },
         }
 
-    # ---- 文件对照，供数据准备页预览 ----
+    # ---- 文件对照，供语料准备页预览 ----
     @router.get("/sources")
     def list_sources(stock_code: str | None = Query(default=None)) -> dict[str, Any]:
         try:

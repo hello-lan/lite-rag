@@ -1,20 +1,20 @@
 {% extends "base.html" %}
-{% block title %}索引构建{% endblock %}
+{% block title %}向量化入库{% endblock %}
 
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>索引构建</h1>
-    <p>把 <span class="mono">corpus/03_splited</span> 里的 JSON 写入 sqlite、Chroma 和 BM25。表名与 collection 名由 <span class="mono">schema.yaml</span> 推导。</p>
+    <h1>向量化入库</h1>
+    <p>把 <span class="mono">corpus/03_splited</span> 里的 JSON 写入 sqlite、Chroma 和 BM25。存到哪张表、哪个向量库，由「知识库定义」里的规则推导。</p>
   </div>
   <div class="actions" style="margin: 0">
-    <a class="button-link" href="/schema">查看索引结构</a>
+    <a class="button-link" href="/fields">查看知识库定义</a>
     <button id="refresh" type="button">刷新</button>
   </div>
 </div>
 
 <section class="card">
-  <h2>当前索引</h2>
+  <h2>当前库</h2>
   <div class="table-wrap">
     <table>
       <thead>

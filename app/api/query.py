@@ -17,7 +17,7 @@ from lite_rag.config import resolve_path
 from lite_rag.search import retrieve
 from lite_rag.store import keep_model_loaded, model_is_loaded
 
-_INDEX_BUSY_DETAIL = "索引正在更新（采集 / 切分 / 导入任务执行中），请稍后重试"
+_INDEX_BUSY_DETAIL = "向量化入库正在进行（采集 / 切分 / 导入任务执行中），请稍后重试"
 
 
 def _project_hits(hits: list[dict], keys) -> list[dict]:

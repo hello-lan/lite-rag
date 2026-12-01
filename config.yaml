@@ -57,5 +57,5 @@ llm:
 app:
   # 上传 PDF 的大小上限（MB）
   max_upload_mb: 200
-  # 数据浏览页的默认分页条数
+  # 库内检视页的默认分页条数
   page_size: 50

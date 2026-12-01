@@ -57,35 +57,27 @@ _CODE_SUFFIX = (".SZ", ".SH", ".BJ")
 
 
 def _enum_values(name: str) -> tuple[str, ...]:
-    for field_name, defined in schema_mod.iter_field_defs():
-        if field_name == name and defined.type == "enum":
+    for item in _SCHEMA.scopes.values():
+        defined = item.field(name)
+        if defined is not None and defined.type == "enum":
             return tuple(defined.values)
     return ()
 
 
 def _enum_labels(name: str) -> dict[str, str]:
-    for field_name, defined in schema_mod.iter_field_defs():
-        if field_name == name and defined.type == "enum":
+    for item in _SCHEMA.scopes.values():
+        defined = item.field(name)
+        if defined is not None and defined.type == "enum":
             return dict(defined.values)
     return {}
 
 
-SECTIONS = _enum_values("section")
-SECTION_LABELS = _enum_labels("section")
-ENTITIES = _enum_values("entity")
-ENTITY_LABELS = _enum_labels("entity")
-FIGURES = _enum_values("figure")
-FIGURE_LABELS = _enum_labels("figure")
-OCCASIONS = _enum_values("occasion")
-OCCASION_LABELS = _enum_labels("occasion")
-
-
-def reload() -> None:
-    """schema.yaml 改过之后刷新本模块推导出来的常量。"""
+def _derive(loaded) -> None:
+    """用一份 Schema 重算本模块的常量。schema 重新读盘后会再调一次。"""
     global _SCHEMA, SCOPES, DOC_TYPE_LABELS, DOC_TYPES, TYPES_BY_SCOPE, FRONT_KEYS
     global SECTIONS, SECTION_LABELS, ENTITIES, ENTITY_LABELS
     global FIGURES, FIGURE_LABELS, OCCASIONS, OCCASION_LABELS
-    _SCHEMA = schema_mod.reload_schema()
+    _SCHEMA = loaded
     SCOPES = _SCHEMA.names
     DOC_TYPE_LABELS = _SCHEMA.doc_type_labels
     DOC_TYPES = tuple(DOC_TYPE_LABELS)
@@ -99,6 +91,16 @@ def reload() -> None:
     FIGURE_LABELS = _enum_labels("figure")
     OCCASIONS = _enum_values("occasion")
     OCCASION_LABELS = _enum_labels("occasion")
+
+
+_derive(_SCHEMA)
+# schema.yaml 被改动后，本进程读到的下次结构变化会自动刷新上面的常量。
+schema_mod.on_reload(_derive)
+
+
+def reload() -> None:
+    """强制重读 schema.yaml 并刷新本模块推导出来的常量。"""
+    _derive(schema_mod.reload_schema())
 
 
 def _scope_def(name: str):

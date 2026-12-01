@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
 import typing
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import pydantic
+import yaml
 
 from app import schemas
+from lite_rag import schema as schema_mod
+from lite_rag.config import ROOT
+
+REAL_SCHEMA = ROOT / "schema.yaml"
 
 
 def field_names(model: type[pydantic.BaseModel]) -> set[str]:
@@ -87,6 +96,38 @@ class QueryModelTests(unittest.TestCase):
             schemas.FilingQueryRequest(question="问", hit_fields=["nope"])
         ok = schemas.FilingQueryRequest(question="问", hit_fields=["chunk_text", "chunk_text"])
         self.assertEqual(ok.hit_fields, ["chunk_text"])
+
+
+class StaleModelTests(unittest.TestCase):
+    """改 schema.yaml 之后，页面要能提示「查询接口的模型还是旧的」。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.path = self.root / "schema.yaml"
+        self.path.write_text(REAL_SCHEMA.read_text(encoding="utf-8"), encoding="utf-8")
+        self._patch = mock.patch.object(schema_mod, "ROOT", self.root)
+        self._patch.start()
+        schema_mod._CACHE = None
+        schema_mod._STAMP = None
+
+    def tearDown(self) -> None:
+        self._patch.stop()
+        schema_mod._CACHE = None
+        schema_mod._STAMP = None
+        schema_mod.load_schema()
+        self._tmp.cleanup()
+
+    def test_same_structure_is_not_stale(self) -> None:
+        self.assertFalse(schemas.models_stale())
+
+    def test_edited_structure_is_stale(self) -> None:
+        data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+        data["knowledge"]["fields"]["source"] = {"label": "来源", "role": "sqlite"}
+        self.path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        stamp = self.path.stat()
+        os.utime(self.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000))
+        self.assertTrue(schemas.models_stale())
 
 
 if __name__ == "__main__":

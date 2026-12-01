@@ -167,7 +167,7 @@ def retrieve(
     try:
         total = count_chunks(conn, scope)
         if total == 0:
-            raise SystemExit(f"索引是空的（scope={scope}），请先运行 python main.py ingest-split")
+            raise SystemExit(f"库里没有可检索的 chunk（scope={scope}），请先运行 python main.py ingest-split")
         allowed = filter_chunk_ids(conn, filt, scope=scope)
         if allowed is not None and not allowed:
             return []

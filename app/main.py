@@ -1,8 +1,9 @@
-"""服务装配：查询接口 + 流水线接口 + 数据浏览接口 + 管理页面。"""
+"""服务装配：查询接口 + 流水线接口 + 库内检视接口 + 管理页面。"""
 
 from __future__ import annotations
 
 import argparse
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,9 +26,21 @@ from lite_rag.store import get_model, keep_model_loaded, release_model
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 
+# --reload 时 uvicorn 用子进程重新导入应用，命令行参数只能靠环境变量带过去
+KEEP_MODEL_ENV = "LITE_RAG_KEEP_MODEL"
+
+
+def _keep_model_from_env() -> bool | None:
+    raw = os.environ.get(KEEP_MODEL_ENV, "").strip().lower()
+    if not raw:
+        return None
+    return raw not in {"0", "false", "no", "off"}
+
 
 def create_app(keep_model: bool | None = None) -> FastAPI:
     configure_stdio()
+    if keep_model is None:
+        keep_model = _keep_model_from_env()
     base_cfg = load_config()
     if keep_model is not None:
         base_cfg.setdefault("embedding", {})["keep_in_memory"] = keep_model
@@ -64,7 +77,18 @@ def create_app(keep_model: bool | None = None) -> FastAPI:
     return app
 
 
-def serve(host: str = "127.0.0.1", port: int = 8100, keep_model: bool | None = None) -> None:
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8100,
+    keep_model: bool | None = None,
+    reload: bool = False,
+) -> None:
+    if reload:
+        # reload 需要能重新导入的应用对象，这里传工厂字符串，不能传 FastAPI 实例
+        if keep_model is not None:
+            os.environ[KEEP_MODEL_ENV] = "1" if keep_model else "0"
+        uvicorn.run("app.main:create_app", factory=True, host=host, port=port, reload=True)
+        return
     uvicorn.run(create_app(keep_model=keep_model), host=host, port=port)
 
 
@@ -78,8 +102,9 @@ def main() -> None:
         default=None,
         help="向量模型是否常驻内存。不传则使用 embedding.keep_in_memory",
     )
+    parser.add_argument("--reload", action="store_true", help="代码变更后自动重启，仅用于开发")
     args = parser.parse_args()
-    serve(args.host, args.port, keep_model=args.keep_model)
+    serve(args.host, args.port, keep_model=args.keep_model, reload=args.reload)
 
 
 if __name__ == "__main__":

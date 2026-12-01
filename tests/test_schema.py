@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from lite_rag import schema as schema_mod
+from lite_rag import store
 
 
 def demo_schema(extra: bool = False):
@@ -182,6 +186,81 @@ class DdlPlanTests(unittest.TestCase):
         with mock.patch.object(schema_mod, "load_schema", return_value=demo_schema()):
             plan = schema_mod.plan_ddl(self.db)
         self.assertTrue(plan.destructive)
+
+
+class ReloadTests(unittest.TestCase):
+    """改完 schema.yaml 不重启服务也能拿到新结构。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.path = self.root / "schema.yaml"
+        self._patch = mock.patch.object(schema_mod, "ROOT", self.root)
+        self._patch.start()
+        schema_mod._CACHE = None
+        schema_mod._STAMP = None
+
+    def tearDown(self) -> None:
+        self._patch.stop()
+        schema_mod._CACHE = None
+        schema_mod._STAMP = None
+        # 用真实的 schema.yaml 重新加载一次，让各模块的派生常量回到正常状态。
+        schema_mod.load_schema()
+        self._tmp.cleanup()
+
+    def _write(self, scopes: list[str]) -> None:
+        body = {
+            name: {
+                "label": name,
+                # doc_type 全库唯一，每个语料给一个自己的。
+                "types": {f"doc_{name}": "文档"},
+                "fields": {"chunk_text": {"label": "正文", "role": "embed"}},
+            }
+            for name in scopes
+        }
+        self.path.write_text(yaml.safe_dump(body, allow_unicode=True), encoding="utf-8")
+        # 显式改 mtime，避免连续写入落在同一时间戳上。
+        stamp = self.path.stat()
+        os.utime(self.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000))
+
+    def test_edited_file_is_picked_up_without_restart(self) -> None:
+        self._write(["demo"])
+        first = schema_mod.load_schema()
+        self.assertEqual(first.names, ("demo",))
+        self.assertIs(schema_mod.load_schema(), first, "没改动时应命中缓存")
+
+        self._write(["demo", "extra"])
+        second = schema_mod.load_schema()
+        self.assertIsNot(second, first)
+        self.assertEqual(second.names, ("demo", "extra"))
+
+    def test_listeners_get_the_new_schema(self) -> None:
+        seen: list[object] = []
+        schema_mod.on_reload(seen.append)
+        try:
+            self._write(["demo"])
+            loaded = schema_mod.load_schema()
+        finally:
+            schema_mod._LISTENERS.remove(seen.append)
+        self.assertEqual(seen, [loaded])
+
+    def test_store_table_map_follows_schema(self) -> None:
+        self._write(["demo"])
+        schema_mod.load_schema()
+        self.assertEqual(store.CHUNK_TABLES.get("demo"), "demo_chunks")
+
+        self._write(["other"])
+        schema_mod.load_schema()
+        self.assertNotIn("demo", store.CHUNK_TABLES)
+        self.assertEqual(store.CHUNK_TABLES.get("other"), "other_chunks")
+
+    def test_broken_yaml_keeps_old_cache(self) -> None:
+        self._write(["demo"])
+        first = schema_mod.load_schema()
+        self.path.write_text("demo: [", encoding="utf-8")
+        with self.assertRaises(schema_mod.SchemaError):
+            schema_mod.load_schema()
+        self.assertIs(schema_mod._CACHE, first)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""索引：chunk 原文在 sqlite，向量在 Chroma，关键词在 BM25。
+"""知识库：chunk 原文在 sqlite，向量在 Chroma，关键词在 BM25。
 
 表结构、列、索引、Chroma metadata 与可筛选字段全部由 schema.yaml 推导，
 这里不再重复定义一份。
@@ -25,6 +25,15 @@ _model = None
 
 # 按 scope 分表；id 只在表内唯一，检索与 BM25 必须带 scope。
 CHUNK_TABLES = {name: item.table for name, item in schema_mod.load_schema().scopes.items()}
+
+
+def _sync_schema(loaded) -> None:
+    """schema.yaml 变了之后就地刷新表名映射，保持已导入的引用仍然有效。"""
+    CHUNK_TABLES.clear()
+    CHUNK_TABLES.update({name: item.table for name, item in loaded.scopes.items()})
+
+
+schema_mod.on_reload(_sync_schema)
 
 
 def required_columns(scope: str) -> frozenset[str]:
@@ -314,7 +323,7 @@ def open_chroma(cfg: dict):
 
     chromadb 第一次初始化会建 Rust 绑定；多线程同时首次创建会偶发
     ``'RustBindingsAPI' object has no attribute 'bindings'`` → “tenant 不存在”。
-    状态聚合与数据浏览会并发打开，所以这里串行化创建并复用同一个客户端。
+    状态聚合与库内检视会并发打开，所以这里串行化创建并复用同一个客户端。
     """
     try:
         import chromadb
@@ -412,7 +421,7 @@ def _delete_collection(client, name: str) -> None:
 
 
 def reset_collections(client, cfg: dict) -> None:
-    """索引结构重置时清掉当前配置的 collection，再按配置建空库。"""
+    """知识库定义重置时清掉当前配置的 collection，再按配置建空库。"""
     for name in configured_collection_names(cfg):
         _delete_collection(client, name)
         open_named_collection(client, name)

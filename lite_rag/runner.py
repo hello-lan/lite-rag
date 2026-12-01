@@ -186,7 +186,7 @@ class JobManager:
         self._worker = threading.Thread(target=self._loop, name="rag-job-worker", daemon=True)
         self._worker.start()
 
-    # ---- 索引占用标记：导入期间查询接口返回 503 ----
+    # ---- 入库占用标记：导入期间查询接口返回 503 ----
     @property
     def index_busy(self) -> bool:
         return self._index_busy.is_set()

@@ -1,4 +1,4 @@
-"""数据浏览接口：sqlite chunk 表、Chroma collection、语料总览。"""
+"""库内检视接口：sqlite chunk 表、Chroma collection、语料总览。"""
 
 from __future__ import annotations
 
@@ -7,9 +7,18 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from app.deps import AppState
+from app.schemas import SCOPE_MODELS, models_stale
 from app.services import explorer
 from lite_rag import schema as schema_mod
 from lite_rag.config import resolve_path
+
+
+def _model_fields(scope: str) -> frozenset[str]:
+    """启动时按 schema.yaml 生成的请求模型里有哪些字段。"""
+    models = SCOPE_MODELS.get(scope)
+    if not models:
+        return frozenset()
+    return frozenset(models["query_request"].model_fields)
 
 
 def build_data_router(state: AppState) -> APIRouter:
@@ -76,6 +85,7 @@ def build_data_router(state: AppState) -> APIRouter:
             destructive = False
         scopes = []
         for name, item in loaded.scopes.items():
+            active = _model_fields(name)
             scopes.append(
                 {
                     "name": name,
@@ -91,6 +101,8 @@ def build_data_router(state: AppState) -> APIRouter:
                             "role": defined.role,
                             "type": defined.type,
                             "filterable": defined.role == "meta",
+                            # 启动时生成的请求模型认不认识这个字段（页面据此决定要不要渲染筛选控件）。
+                            "active": defined.name in active,
                             "values": dict(defined.values),
                             "pattern": defined.pattern,
                             "min": defined.minimum,
@@ -107,6 +119,8 @@ def build_data_router(state: AppState) -> APIRouter:
             "path": str(loaded.path),
             "scopes": scopes,
             "plan": {"lines": lines, "changes": changes, "destructive": destructive},
+            # 查询接口的模型是启动时按 schema.yaml 生成的；改过文件就得重启才生效。
+            "models_stale": models_stale(),
         }
 
     @router.get("/chroma/collections")

@@ -9,7 +9,7 @@
     const scopes = db.scopes || {};
     const keys = Object.keys(scopes);
     if (!keys.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有索引，先跑「导入索引」</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">还没有入库数据，先跑「导入并向量化」</td></tr>';
     } else {
       const bm25 = (stats && stats.bm25) || {};
       tbody.innerHTML = keys
