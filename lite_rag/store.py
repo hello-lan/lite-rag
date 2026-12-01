@@ -1,4 +1,8 @@
-"""索引：chunk 原文在 sqlite，向量在 Chroma，关键词在 BM25。"""
+"""索引：chunk 原文在 sqlite，向量在 Chroma，关键词在 BM25。
+
+表结构、列、索引、Chroma metadata 与可筛选字段全部由 schema.yaml 推导，
+这里不再重复定义一份。
+"""
 
 from __future__ import annotations
 
@@ -8,121 +12,36 @@ import os
 import pickle
 import re
 import sqlite3
+import threading
 from pathlib import Path
 
+from lite_rag import schema as schema_mod
 from lite_rag.config import ROOT, log, resolve_path
-from lite_rag.meta import SCOPES, TYPES_BY_SCOPE, DocMeta, SearchFilter, doc_from_row
+from lite_rag.meta import DocMeta, SearchFilter, doc_from_row
 
 _PUNCT = re.compile(r"^[\s\W_]+$", re.UNICODE)
 _jieba_ready = False
 _model = None
 
 # 按 scope 分表；id 只在表内唯一，检索与 BM25 必须带 scope。
-CHUNK_TABLES = {
-    "financial_report": "financial_report_chunks",
-    "investor_materials": "investor_materials_chunks",
-    "knowledge": "knowledge_chunks",
-}
-_LEGACY_CHUNK_TABLES = ("chunks", "company_chunks")
-_INVESTOR_DOC_TYPES = frozenset({"ir_qa", "ir_activities", "research", "news"})
-
-# scope 由分表表达，不再单独建列；查询时用字面量补回给 DocMeta / API。
-_COMMON_COLUMNS = (
-    "id",
-    "source_doc_id",
-    "source_name",
-    "source_path",
-    "chunk_text",
-    "chunk_idx",
-    "split_config",
-    "embed_model_name",
-    "created_at",
-    "doc_type",
-    "title",
-)
-# 定期报告看股票/报告期，投资者材料看股票/年份，通识材料看人物/场合。
-_SCOPE_META_COLUMNS = {
-    "financial_report": (
-        "stock_name",
-        "stock_code",
-        "period",
-        "published_on",
-        "section",
-        "entity",
-    ),
-    "investor_materials": (
-        "stock_name",
-        "stock_code",
-        "year",
-    ),
-    "knowledge": (
-        "year",
-        "published_on",
-        "figure",
-        "occasion",
-    ),
-}
-_COMMON_CREATE_SQL = """
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source_doc_id TEXT NOT NULL,
-    source_name TEXT NOT NULL,
-    source_path TEXT NOT NULL,
-    chunk_text TEXT NOT NULL,
-    chunk_idx INTEGER NOT NULL,
-    split_config TEXT NOT NULL,
-    embed_model_name TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    doc_type TEXT NOT NULL DEFAULT '',
-    title TEXT NOT NULL DEFAULT ''
-"""
-_SCOPE_CREATE_SQL = {
-    "financial_report": """
-    , stock_name TEXT NOT NULL DEFAULT ''
-    , stock_code TEXT NOT NULL DEFAULT ''
-    , period TEXT NOT NULL DEFAULT ''
-    , published_on TEXT NOT NULL DEFAULT ''
-    , section TEXT NOT NULL DEFAULT ''
-    , entity TEXT NOT NULL DEFAULT ''
-    """,
-    "investor_materials": """
-    , stock_name TEXT NOT NULL DEFAULT ''
-    , stock_code TEXT NOT NULL DEFAULT ''
-    , year INTEGER NOT NULL DEFAULT 0
-    """,
-    "knowledge": """
-    , year INTEGER NOT NULL DEFAULT 0
-    , published_on TEXT NOT NULL DEFAULT ''
-    , figure TEXT NOT NULL DEFAULT ''
-    , occasion TEXT NOT NULL DEFAULT ''
-    """,
-}
+CHUNK_TABLES = {name: item.table for name, item in schema_mod.load_schema().scopes.items()}
 
 
 def required_columns(scope: str) -> frozenset[str]:
-    return frozenset(_COMMON_COLUMNS + _SCOPE_META_COLUMNS[scope])
+    return frozenset(schema_mod.sqlite_columns(scope))
 
 
 def chunk_select_columns(scope: str) -> str:
     """查询用列：不含 created_at；scope 用表所属分区的字面量补回。"""
-    cols = [name for name in _COMMON_COLUMNS if name != "created_at"]
-    cols.extend(_SCOPE_META_COLUMNS[scope])
+    cols = [name for name in schema_mod.sqlite_columns(scope) if name != "created_at"]
     quoted = scope.replace("'", "''")
     return f"'{quoted}' AS scope, " + ", ".join(cols)
 
 
-def _meta_values(doc: DocMeta, scope: str) -> list:
-    values = {
-        "stock_name": doc.stock_name,
-        "stock_code": doc.stock_code,
-        "year": doc.year,
-        "period": doc.period,
-        "published_on": doc.published_on,
-        "section": doc.section,
-        "entity": doc.entity,
-        "figure": doc.figure,
-        "occasion": doc.occasion,
-    }
-    return [values[name] for name in _SCOPE_META_COLUMNS[scope]]
+def _non_embed_fields(scope: str) -> tuple[str, ...]:
+    scoped = schema_mod.scope(scope)
+    embed = scoped.embed_field
+    return tuple(name for name in scoped.fields if name != embed)
 
 
 def connect_db(db_path: Path) -> sqlite3.Connection:
@@ -135,7 +54,7 @@ def connect_db(db_path: Path) -> sqlite3.Connection:
 def chunk_table(scope: str) -> str:
     table = CHUNK_TABLES.get(scope)
     if not table:
-        names = "、".join(SCOPES)
+        names = "、".join(CHUNK_TABLES)
         raise ValueError(f"scope 只能是 {names}")
     return table
 
@@ -145,112 +64,47 @@ def scopes_for_filter(filt: SearchFilter) -> list[str]:
     if filt.scope:
         return [filt.scope]
     if filt.doc_type:
-        for scope, types in TYPES_BY_SCOPE.items():
-            if filt.doc_type in types:
-                return [scope]
-        return []
-    if filt.period or filt.section or filt.entity:
-        return ["financial_report"]
-    if filt.stock_name or filt.stock_code:
-        return ["financial_report", "investor_materials"]
-    if filt.figure or filt.occasion:
-        return ["knowledge"]
-    return list(SCOPES)
+        found = schema_mod.scope_for_doc_type(filt.doc_type)
+        return [found] if found else []
+    keys = {name for name, value in filt.criteria.items() if value}
+    if not keys:
+        return list(schema_mod.scopes())
+    return [
+        name
+        for name in schema_mod.scopes()
+        if keys <= set(schema_mod.sqlite_columns(name))
+    ]
 
 
 def require_one_scope(filt: SearchFilter) -> str:
     scopes = scopes_for_filter(filt)
     if len(scopes) == 1:
         return scopes[0]
-    names = "、".join(SCOPES)
+    names = "、".join(schema_mod.scopes())
     raise SystemExit(f"查询需要明确的 scope（{names}）")
 
 
 def bm25_paths(cfg: dict) -> dict[str, Path]:
-    raw = (cfg.get("paths") or {}).get("bm25_index")
-    if not isinstance(raw, dict) or not raw:
-        raise SystemExit("配置缺少 paths.bm25_index（需按 scope 分别指定）")
-    paths: dict[str, Path] = {}
-    for scope in SCOPES:
-        value = raw.get(scope)
-        if not value:
-            raise SystemExit(f"配置缺少 paths.bm25_index.{scope}")
-        paths[scope] = resolve_path(cfg, value)
-    return paths
+    return {name: schema_mod.bm25_path(cfg, name) for name in schema_mod.scopes()}
 
 
 def bm25_path_for(cfg: dict, scope: str) -> Path:
-    return bm25_paths(cfg)[scope]
-
-
-def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        (name,),
-    ).fetchone()
-    return row is not None
-
-
-def _table_columns(conn: sqlite3.Connection, name: str) -> set[str] | None:
-    if not _table_exists(conn, name):
-        return None
-    return {row["name"] for row in conn.execute(f"PRAGMA table_info({name})")}
-
-
-def _schema_tables_current(conn: sqlite3.Connection) -> bool:
-    if any(_table_exists(conn, name) for name in _LEGACY_CHUNK_TABLES):
-        return False
-    for scope, table in CHUNK_TABLES.items():
-        columns = _table_columns(conn, table)
-        if columns is None or columns != required_columns(scope):
-            return False
-    return True
+    return schema_mod.bm25_path(cfg, scope)
 
 
 def schema_is_current(db_path: Path) -> bool:
     if not db_path.exists():
         return False
-    conn = connect_db(db_path)
-    try:
-        return _schema_tables_current(conn)
-    finally:
-        conn.close()
+    return not schema_mod.plan_ddl(db_path)
 
 
-def _create_chunk_table(conn: sqlite3.Connection, scope: str) -> None:
-    table = CHUNK_TABLES[scope]
-    conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({_COMMON_CREATE_SQL}{_SCOPE_CREATE_SQL[scope]})")
-    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_source ON {table}(source_doc_id)")
-    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_doc_type ON {table}(doc_type)")
-    if scope == "financial_report":
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_stock ON {table}(stock_code)")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_stock_name ON {table}(stock_name)")
-    elif scope == "investor_materials":
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_stock ON {table}(stock_code)")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_stock_name ON {table}(stock_name)")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_year ON {table}(year)")
-    elif scope == "knowledge":
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_figure ON {table}(figure)")
-        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_year ON {table}(year)")
+def init_meta_db(db_path: Path, *, reset: bool = False) -> bool:
+    """确保各 scope 分表是 schema.yaml 描述的结构。
 
-
-def init_meta_db(db_path: Path) -> bool:
-    """确保各 scope 分表是当前结构。旧表直接删除，返回是否清掉了旧库。"""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = connect_db(db_path)
-    reset = False
-    try:
-        if not _schema_tables_current(conn):
-            for name in (*_LEGACY_CHUNK_TABLES, *CHUNK_TABLES.values()):
-                if _table_exists(conn, name):
-                    conn.execute(f"DROP TABLE {name}")
-                    reset = True
-        for scope in CHUNK_TABLES:
-            _create_chunk_table(conn, scope)
-        conn.commit()
-    finally:
-        conn.close()
-    return reset
+    纯新增列会自动 ADD COLUMN；删列、改类型需要显式 reset=True。
+    返回是否清掉了旧库。
+    """
+    return schema_mod.apply_ddl(db_path, reset=reset)
 
 
 def _find_source_table(conn: sqlite3.Connection, source_doc_id: str) -> str | None:
@@ -333,33 +187,43 @@ def insert_chunks(
     if len(scopes) != 1:
         raise ValueError("同一文档的 chunk 必须属于同一个 scope")
     scope = next(iter(scopes))
-    table = chunk_table(scope)
-    meta_cols = _SCOPE_META_COLUMNS[scope]
-    meta_placeholders = ", ".join("?" for _ in meta_cols)
-    meta_names = ", ".join(meta_cols)
+    scoped = schema_mod.scope(scope)
+    embed = scoped.embed_field
+    extra = _non_embed_fields(scope)
+
+    columns = [
+        "source_doc_id",
+        "source_name",
+        "source_path",
+        embed,
+        "chunk_idx",
+        "split_config",
+        "embed_model_name",
+        "doc_type",
+        "title",
+        *extra,
+    ]
+    placeholders = ", ".join("?" for _ in columns)
+    sql = f"INSERT INTO {scoped.table} ({', '.join(columns)}) VALUES ({placeholders})"
+
     ids: list[int] = []
     for index, (text, doc) in enumerate(zip(texts, docs)):
-        cursor = conn.execute(
-            f"""
-            INSERT INTO {table} (
-                source_doc_id, source_name, source_path, chunk_text,
-                chunk_idx, split_config, embed_model_name,
-                doc_type, title, {meta_names}
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, {meta_placeholders})
-            """,
-            (
-                source_doc_id,
-                source_name,
-                source_path,
-                text,
-                index,
-                split_cfg,
-                embed_model_name,
-                doc.doc_type,
-                doc.title,
-                *_meta_values(doc, scope),
-            ),
+        values: list = [
+            source_doc_id,
+            source_name,
+            source_path,
+            text,
+            index,
+            split_cfg,
+            embed_model_name,
+            doc.doc_type,
+            doc.title,
+        ]
+        values.extend(
+            doc.values.get(name, scoped.field(name).default()) if scoped.field(name) else ""
+            for name in extra
         )
+        cursor = conn.execute(sql, values)
         ids.append(int(cursor.lastrowid))
     return ids
 
@@ -371,23 +235,17 @@ def update_chunk_metas(conn: sqlite3.Connection, chunk_ids: list[int], docs: lis
     if len(scopes) != 1:
         raise ValueError("同一批更新的 chunk 必须属于同一个 scope")
     scope = next(iter(scopes))
-    table = chunk_table(scope)
-    meta_cols = _SCOPE_META_COLUMNS[scope]
-    assignments = ", ".join(f"{name} = ?" for name in ("doc_type", "title", *meta_cols))
+    scoped = schema_mod.scope(scope)
+    extra = _non_embed_fields(scope)
+    assignments = ", ".join(f"{name} = ?" for name in ("doc_type", "title", *extra))
+    sql = f"UPDATE {scoped.table} SET {assignments} WHERE id = ?"
     for chunk_id, doc in zip(chunk_ids, docs):
-        conn.execute(
-            f"""
-            UPDATE {table}
-            SET {assignments}
-            WHERE id = ?
-            """,
-            (
-                doc.doc_type,
-                doc.title,
-                *_meta_values(doc, scope),
-                chunk_id,
-            ),
+        values: list = [doc.doc_type, doc.title]
+        values.extend(
+            doc.values.get(name, scoped.field(name).default()) if scoped.field(name) else ""
+            for name in extra
         )
+        conn.execute(sql, [*values, chunk_id])
 
 
 def filter_chunk_ids(conn: sqlite3.Connection, filt: SearchFilter, *, scope: str) -> set[int] | None:
@@ -444,16 +302,20 @@ def count_chunks(conn: sqlite3.Connection, scope: str | None = None) -> int:
 def iter_scope_rows(conn: sqlite3.Connection, scope: str):
     table = chunk_table(scope)
     columns = chunk_select_columns(scope)
-    return conn.execute(
-        f"""
-        SELECT {columns}
-        FROM {table}
-        ORDER BY id
-        """
-    ).fetchall()
+    return conn.execute(f"SELECT {columns} FROM {table} ORDER BY id").fetchall()
+
+
+_CHROMA_LOCK = threading.Lock()
+_CHROMA_CACHE: dict[str, object] = {}
 
 
 def open_chroma(cfg: dict):
+    """打开（并缓存）Chroma 客户端。
+
+    chromadb 第一次初始化会建 Rust 绑定；多线程同时首次创建会偶发
+    ``'RustBindingsAPI' object has no attribute 'bindings'`` → “tenant 不存在”。
+    状态聚合与数据浏览会并发打开，所以这里串行化创建并复用同一个客户端。
+    """
     try:
         import chromadb
         from chromadb.config import Settings
@@ -461,66 +323,76 @@ def open_chroma(cfg: dict):
         raise SystemExit("缺少 chromadb，请先执行 pip install -r requirements.txt") from exc
 
     path = resolve_path(cfg, cfg["paths"]["chroma_dir"])
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        return chromadb.PersistentClient(
-            path=str(path),
-            settings=Settings(anonymized_telemetry=False),
-        )
-    except TypeError:
-        return chromadb.PersistentClient(path=str(path))
+    key = str(path)
+    with _CHROMA_LOCK:
+        client = _CHROMA_CACHE.get(key)
+        if client is not None and path.is_dir():
+            return client
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            client = chromadb.PersistentClient(
+                path=key,
+                settings=Settings(anonymized_telemetry=False),
+            )
+        except TypeError:
+            client = chromadb.PersistentClient(path=key)
+        _CHROMA_CACHE[key] = client
+        return client
+
+
+def forget_chroma(cfg: dict | None = None) -> None:
+    """丢弃缓存的 Chroma 客户端（目录被重建或测试隔离时用）。"""
+    with _CHROMA_LOCK:
+        if cfg is None:
+            _CHROMA_CACHE.clear()
+            return
+        _CHROMA_CACHE.pop(str(resolve_path(cfg, cfg["paths"]["chroma_dir"])), None)
 
 
 _COLLECTION_META = {"hnsw:space": "cosine"}
 
 
-def collection_map(cfg: dict) -> dict[str, str]:
-    raw = (cfg.get("paths") or {}).get("collections")
-    if not isinstance(raw, dict) or not raw:
-        raise SystemExit("配置缺少 paths.collections")
+def collection_map(cfg: dict | None = None) -> dict[str, str]:
+    """doc_type → collection 名。由 schema.yaml 推导。"""
     mapping: dict[str, str] = {}
-    for doc_type, name in raw.items():
-        kind = str(doc_type).strip()
-        collection = str(name).strip()
-        if not kind or not collection:
-            raise SystemExit("paths.collections 里的类型和 collection 名都不能为空")
-        mapping[kind] = collection
+    for item in schema_mod.load_schema().scopes.values():
+        for doc_type in item.types:
+            mapping[doc_type] = item.collection
     return mapping
 
 
-def collection_name(cfg: dict, doc_type: str) -> str:
+def collection_name(cfg: dict | None, doc_type: str) -> str:
     name = collection_map(cfg).get(doc_type)
     if not name:
         raise SystemExit(f"doc_type={doc_type} 还没有对应的 Chroma collection")
     return name
 
 
-def configured_collection_names(cfg: dict) -> list[str]:
+def configured_collection_names(cfg: dict | None = None) -> list[str]:
     names: list[str] = []
-    for name in collection_map(cfg).values():
-        if name not in names:
-            names.append(name)
+    for item in schema_mod.load_schema().scopes.values():
+        if item.collection not in names:
+            names.append(item.collection)
     return names
 
 
 def doc_types_for_filter(cfg: dict, filt: SearchFilter) -> list[str]:
     """按筛选决定要查哪些 doc_type。未指定类型和范围时返回配置里的全部类型。"""
-    mapping = collection_map(cfg)
     if filt.doc_type:
         collection_name(cfg, filt.doc_type)
         return [filt.doc_type]
     if filt.scope:
-        types = sorted(doc_type for doc_type in TYPES_BY_SCOPE[filt.scope] if doc_type in mapping)
-        if not types:
-            raise SystemExit(f"scope={filt.scope} 下还没有可查询的 collection")
-        return types
-    if filt.stock_name or filt.stock_code:
-        company_types = TYPES_BY_SCOPE["financial_report"] | TYPES_BY_SCOPE["investor_materials"]
-        types = sorted(doc_type for doc_type in company_types if doc_type in mapping)
-        if not types:
-            raise SystemExit("定期报告或投资者材料还没有对应的 Chroma collection")
-        return types
-    return list(mapping)
+        schema_mod.scope(filt.scope)
+        return sorted(schema_mod.types_by_scope()[filt.scope])
+    keys = {name for name, value in filt.criteria.items() if value}
+    if keys:
+        types: list[str] = []
+        for item in schema_mod.load_schema().scopes.values():
+            if keys <= set(item.sqlite_columns):
+                types.extend(item.doc_types)
+        if types:
+            return types
+    return list(schema_mod.doc_type_labels())
 
 
 def open_named_collection(client, name: str, reset: bool = False):
@@ -583,82 +455,57 @@ def clear_source_vectors(client, cfg: dict, source_doc_ids: set[str], ids: list[
         _delete_where_source(client, cfg, source_doc_id)
 
 
-_INVESTOR_CHROMA_FIELDS = frozenset({"doc_type", "stock_name", "stock_code", "year"})
-_CHROMA_QUERY_FIELDS = {
-    "investment_theory": frozenset({"doc_type", "figure", "occasion", "year"}),
-    "filing": frozenset({"stock_name", "stock_code", "period", "section", "entity"}),
-    **{doc_type: _INVESTOR_CHROMA_FIELDS for doc_type in _INVESTOR_DOC_TYPES},
-}
-
-
 def chroma_meta(source_doc_id: str, doc: DocMeta) -> dict:
-    """写入 Chroma 的字段。空值和 year=0 不写。"""
+    """写进 Chroma 的 metadata：meta 字段加 doc_type（多类型语料才写）。空值不写。"""
+    scoped = schema_mod.scope(doc.scope)
     meta: dict = {"source_doc_id": source_doc_id}
-    if doc.doc_type == "investment_theory":
-        meta["doc_type"] = doc.doc_type
-        if doc.figure:
-            meta["figure"] = doc.figure
-        if doc.occasion:
-            meta["occasion"] = doc.occasion
-        if doc.year:
-            meta["year"] = int(doc.year)
-        return meta
-    if doc.doc_type == "filing":
-        if doc.stock_name:
-            meta["stock_name"] = doc.stock_name
-        if doc.stock_code:
-            meta["stock_code"] = doc.stock_code
-        if doc.period:
-            meta["period"] = doc.period
-        if doc.section:
-            meta["section"] = doc.section
-        if doc.entity:
-            meta["entity"] = doc.entity
-        return meta
-    if doc.doc_type in _INVESTOR_DOC_TYPES:
-        meta["doc_type"] = doc.doc_type
-        if doc.stock_name:
-            meta["stock_name"] = doc.stock_name
-        if doc.stock_code:
-            meta["stock_code"] = doc.stock_code
-        if doc.year:
-            meta["year"] = int(doc.year)
-        return meta
-    raise SystemExit(f"doc_type={doc.doc_type} 还没有对应的 Chroma collection")
+    for name in scoped.chroma_fields:
+        if name == "doc_type":
+            meta["doc_type"] = doc.doc_type
+            continue
+        defined = scoped.field(name)
+        if defined is None:
+            continue
+        value = doc.values.get(name, defined.default())
+        if value in ("", None):
+            continue
+        if defined.type == "int":
+            if not value:
+                continue
+            meta[name] = int(value)
+        else:
+            meta[name] = value
+    return meta
 
 
 def chroma_where_fits(doc_types: list[str], filt: SearchFilter) -> bool:
-    """筛选字段必须是每个目标 collection 都有的，否则这次向量检索没有命中。"""
-    needed: set[str] = set()
-    if filt.stock_name:
-        needed.add("stock_name")
-    if filt.stock_code:
-        needed.add("stock_code")
-    if filt.year:
-        needed.add("year")
-    if filt.period:
-        needed.add("period")
-    if filt.section:
-        needed.add("section")
-    if filt.entity:
-        needed.add("entity")
-    if filt.doc_type and filt.doc_type != "filing":
+    """筛选字段必须是每个目标语料都会写进 Chroma 的，否则这次向量检索没有命中。"""
+    needed = {name for name, value in filt.criteria.items() if value}
+    if filt.doc_type:
         needed.add("doc_type")
-    if filt.figure:
-        needed.add("figure")
-    if filt.occasion:
-        needed.add("occasion")
     if not needed:
         return True
     for doc_type in doc_types:
-        if not needed <= _CHROMA_QUERY_FIELDS.get(doc_type, frozenset()):
+        scope_name = schema_mod.scope_for_doc_type(doc_type)
+        if scope_name is None:
             return False
+        scoped = schema_mod.scope(scope_name)
+        allowed = set(scoped.chroma_fields)
+        for name in needed:
+            if name == "doc_type" and len(scoped.types) == 1:
+                # 单类型语料：doc_type 由 collection 本身决定，不算筛选条件。
+                continue
+            if name not in allowed:
+                return False
     return True
 
 
 def vector_where(doc_type: str, base: dict | None) -> dict | None:
     """同一个 collection 里有多个大类时，按 doc_type 把这次查询收窄到当前类型。"""
-    if "doc_type" not in _CHROMA_QUERY_FIELDS.get(doc_type, frozenset()):
+    scope_name = schema_mod.scope_for_doc_type(doc_type)
+    if scope_name is None:
+        return base
+    if "doc_type" not in schema_mod.chroma_fields(scope_name):
         return base
     typed = {"doc_type": doc_type}
     if not base:
@@ -797,13 +644,14 @@ def rebuild_bm25(conn: sqlite3.Connection, index_path: Path, *, scope: str) -> i
     from rank_bm25 import BM25Okapi
 
     table = chunk_table(scope)
-    rows = conn.execute(f"SELECT id, chunk_text FROM {table} ORDER BY id").fetchall()
+    embed = schema_mod.embed_field(scope)
+    rows = conn.execute(f"SELECT id, {embed} AS body FROM {table} ORDER BY id").fetchall()
     chunk_ids = [int(row["id"]) for row in rows]
     index_path.parent.mkdir(parents=True, exist_ok=True)
     if not chunk_ids:
         payload = {"scope": scope, "chunk_ids": [], "bm25": None}
     else:
-        tokenized = [tokenize(row["chunk_text"]) for row in rows]
+        tokenized = [tokenize(row["body"]) for row in rows]
         payload = {"scope": scope, "chunk_ids": chunk_ids, "bm25": BM25Okapi(tokenized)}
     with index_path.open("wb") as f:
         pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)

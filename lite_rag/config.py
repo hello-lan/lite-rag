@@ -65,14 +65,11 @@ def load_config() -> dict:
     if isinstance(embedding, dict) and "keep_in_memory" in embedding:
         if not isinstance(embedding["keep_in_memory"], bool):
             raise SystemExit("embedding.keep_in_memory 只能是 true 或 false")
-    bm25 = (cfg.get("paths") or {}).get("bm25_index")
-    if not isinstance(bm25, dict):
-        raise SystemExit(
-            "paths.bm25_index 需要是映射，例如 financial_report / investor_materials / knowledge 各一个文件"
-        )
-    for scope in ("financial_report", "investor_materials", "knowledge"):
-        if not bm25.get(scope):
-            raise SystemExit(f"配置缺少 paths.bm25_index.{scope}")
+    paths = cfg.get("paths") or {}
+    # 结构与索引位置已经迁到 schema.yaml；这里只为老配置留一条提示。
+    for legacy in ("bm25_index", "collections"):
+        if legacy in paths:
+            log.warning("paths.%s 已由 schema.yaml 推导，可以从 config.yaml 删掉", legacy)
     return cfg
 
 

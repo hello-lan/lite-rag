@@ -24,11 +24,11 @@
     sourceDocTitle: "",
   };
 
-  const SCOPE_LABEL = {
-    financial_report: "定期报告",
-    investor_materials: "投资者材料",
-    knowledge: "投资通识",
-  };
+  // scope 的展示名来自页面上的 <option>，避免这里再维护一份。
+  function scopeLabel(name) {
+    const option = document.querySelector(`#scope option[value="${name}"]`);
+    return (option && option.textContent) || name;
+  }
 
   function switchTab(tab) {
     state.tab = tab;
@@ -77,7 +77,7 @@
       const docs = data.docs || [];
       state.docsLoaded = true;
       el("doc-hint").textContent =
-        `${SCOPE_LABEL[state.docScope] || state.docScope}：${docs.length} 份文档` +
+        `${scopeLabel(state.docScope)}：${docs.length} 份文档` +
         (docs.length >= 500 ? "（最多显示 500 份，可用关键词缩小范围）" : "");
       if (!docs.length) {
         tbody.innerHTML = '<tr><td colspan="6" class="empty">没有匹配的文档</td></tr>';

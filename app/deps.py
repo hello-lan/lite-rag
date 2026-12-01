@@ -5,15 +5,18 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
-from app.services.jobs import JobManager
 from lite_rag.meta import SCOPES
+from lite_rag.runner import JobManager
 
 
 @dataclass
 class AppState:
     cfg: dict
     query_lock: threading.Lock = field(default_factory=threading.Lock)
-    jobs: JobManager = field(default_factory=JobManager)
+    jobs: JobManager = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.jobs = JobManager(self.cfg)
 
     @property
     def scopes(self) -> tuple[str, ...]:

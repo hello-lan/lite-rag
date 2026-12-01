@@ -20,13 +20,20 @@ corpus/tangchao/               唐朝书房原文
 corpus/BRK-Annual-Meeting/     伯克希尔股东大会记录
 models/bge-m3/               本地 BGE-M3 模型
 data/                        入库生成的索引：meta.db（三套 chunks 表）、三套 BM25、chroma/
-config.yaml                  切分、模型、召回条数、大模型
-main.py                      命令行入口：ingest-split、query-*、reembed、serve
-app/                         服务：查询接口、下载/上传/切分/导入任务、数据浏览、管理页面
+data/runs/index.jsonl        任务运行记录，Web 与 CLI 共用，重启不丢
+config.yaml                  模型、召回条数、运行时路径、大模型
+schema.yaml                  索引结构：每套语料的字段与去向（唯一来源）
+tasks.yaml                   任务：采集 / 切分 / 导入 / 重算，一条任务一条命令
+main.py                      命令行入口：schema、task、status、ingest-split、query-*、reembed、serve
+app/                         服务：查询接口、任务接口、数据浏览、管理页面
   api/                       query、pipeline、data、pages 四组路由
-  services/                  任务队列与下载、上传、切分、导入、只读浏览
+  services/                  上传与只读浏览（下载/切分/导入已迁到 scripts + tasks.yaml）
   templates/ static/         Jinja2 页面、原生 JS 和 CSS
 lite_rag/                    索引、检索、回答；只导入已切分 JSON
+  schema.py                  schema.yaml 的加载、校验、DDL 差异
+  tasks.py                   tasks.yaml 的加载、argv 构建、子进程与内置动作
+  runner.py                  任务队列、进度、取消、运行记录
+  status.py                  流水线状态聚合（由 tasks.yaml 的 inputs/outputs 驱动）
 common/                      公共模块：切分脚本和查询服务共用的大模型调用封装
 scripts/                     切分、抽取、采集（年报/互动易等）
 ```
@@ -66,6 +73,69 @@ python main.py ingest-split --check
 
 内存紧张时，把 `config.yaml` 里的 `embedding.model_name` 临时改成 `BAAI/bge-small-zh-v1.5`，确认流程后再换回 `BAAI/bge-m3`，并执行 `python main.py reembed`。
 
+## 索引结构（`schema.yaml`）
+
+改一个字段不用再动五六处：表、collection、BM25 文件名、可筛选字段、索引和正文列全部从 `schema.yaml` 推导。文件里只写每套语料的字段和去向（`role`）：
+
+- `embed`：正文。存 sqlite，并编码成向量。每套语料恰好一个。
+- `meta`：元数据。存 sqlite，并写一份进 Chroma metadata，因此可被筛选。
+- `sqlite`：只存 sqlite。能出现在命中和浏览里，但不能筛选。
+
+表名固定是 `<语料>_chunks`、BM25 是 `data/<语料>_bm25.pkl`、collection 是语料名；`id`、`source_doc_id`、`chunk_idx`、`doc_type`、`title` 这类引擎字段不用写。
+
+加一个字段就加一行：
+
+```yaml
+    isin: {label: ISIN, role: meta}
+```
+
+改完先看差异，再应用：
+
+```powershell
+python main.py schema check          # 只打印 DDL 差异
+python main.py schema apply          # 纯加列会 ALTER TABLE，不重嵌入
+python main.py schema apply --reset  # 删列、改类型、改正文列名时必须显式确认
+```
+
+`schema apply` 之后如果新增了 `role: meta` 字段，再跑一次 `python main.py ingest-split` 会给旧 chunk 补齐 Chroma metadata（只写元数据，不重算向量）。加一整套语料就复制一块改键名，再加一条 `tasks.yaml` 和脚本，不需要改 Python 业务代码。
+
+## 任务（`tasks.yaml`）
+
+数据准备和索引构建从“页面写死的按钮”变成声明式任务。一条任务 = 一条命令 + 参数 + 产出：
+
+```yaml
+tasks:
+  - id: split_annual
+    stage: prepare
+    label: 年报切分
+    command: [scripts/split_annual_reports.py]
+    params:
+      codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
+      dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
+    inputs:  [corpus/01_raw/annual_reports/**/*.pdf]
+    outputs: [corpus/03_splited/annual_reports/**/*.json]
+```
+
+`command` 永远是 argv 列表，不经过 shell；可执行文件限定在 `scripts/`、`tools/` 下。参数类型支持 `text`、`int`、`float`、`bool`、`codes`、`enum`，`required` / `min` / `max` / `values` 会同时用于页面表单和 CLI 校验。`kind: builtin` 的任务由程序实现：`upload`、`ingest`、`reembed`、`schema_apply`。
+
+脚本可以用 stdout 报告进度和结果（可选）：
+
+```
+@@PROGRESS 0.42 正在切分 3/10
+@@RESULT {"documents": 10, "chunks": 320}
+```
+
+没有这两行就显示不定进度。退出码非 0 视为失败，stderr 折进任务日志；取消会 terminate 进程，3 秒不退则 `taskkill /T /F`（Windows）。运行记录写到 `data/runs/index.jsonl`，Web 与 CLI 共用。
+
+```powershell
+python main.py task list
+python main.py task run split_annual --codes=600519 --dump_segments=true
+python main.py task run ingest --mode=bm25_only
+python main.py status --json
+```
+
+参数的写法是 `--key=value` 或 `--key value`；不认识的参数、超出范围的值会直接报错，不会拼出意外的命令。
+
 ## 采集
 
 问答先写成 Markdown，再由业务脚本切成 JSON 后 `ingest-split`。`scripts/crawl_qa.py` 按代码自动分流（0/3→互动易，6→上证e互动），默认分别写到 `corpus/raw/irm` 和 `corpus/raw/sse`；也可用 `--output` 指到 `corpus/02_processed/investor_materials/ir_qa`。
@@ -78,7 +148,14 @@ python scripts/crawl_qa.py --code 600519 --output corpus/02_processed/investor_m
 
 ## 入库（只导入已切分 JSON）
 
-`lite_rag` 不再切分文档。PDF / Markdown 的切分由业务脚本完成（如 `scripts/split_annual_reports.py`、`scripts/split_tangshufang.py`），写出到 `corpus/03_splited/`，再由 `ingest-split` 嵌入入库。
+`lite_rag` 不再切分文档。PDF / Markdown 的切分由业务脚本完成（如 `scripts/split_annual_reports.py`、`scripts/split_tangshufang.py`），写出到 `corpus/03_splited/`，再由 `ingest-split` 嵌入入库。首次入库前先建表：
+
+```powershell
+python main.py schema apply     # 按 schema.yaml 建表、建索引
+python main.py init-index       # 建表 + 建 collection + 初始化 BM25
+```
+
+`ingest-split` 不再隐式建表；结构对不上时先用 `schema check` 看差异。
 
 一个 JSON 文件对应一份逻辑文档，可以放在 `corpus/03_splited/` 的任意子目录里。类型以文件里的 `meta` 为准，不看子目录名字。
 
@@ -195,23 +272,22 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 ## 管理台
 
-浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏按「总览 → 数据采集 → 数据处理 → 索引构建 → 检索验证」组织，每个流程页顶部有同一条流程条，底部有下一步入口。
+浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏按「总览 → 索引结构 → 数据准备 → 索引构建 → 检索验证」组织，每个流程页顶部有同一条流程条，底部有下一步入口。
 
 | 页面 | 作用 |
 |------|------|
-| 概览 | 流水线驾驶舱：采集 / 切分 / 入库 / 验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「索引明细」里 |
-| 年报下载 | 按股票代码批量下载年报、半年报、季报 PDF |
-| PDF 上传 | 手工上传年报 PDF，支持拖拽和多选 |
-| 文档切分 | 对比 PDF 与预切分 JSON，按书签大纲切分；可按待切分 / 已过期 / 已切分筛选 |
-| 导入索引 | 导入前显示预检（待入库 JSON、BM25、模型状态），再选择正常导入、只校验或只重建 BM25 |
+| 概览 | 流水线驾驶舱：索引结构 / 数据准备 / 索引构建 / 检索验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「索引明细」里 |
+| 索引结构 | 只读渲染 `schema.yaml`、字段去向、DDL 差异；「应用结构」与「重置并应用」分别对应 `schema apply` 和 `--reset` |
+| 数据准备 | `tasks.yaml` 里 `stage: prepare` 的任务卡片（年报下载、投关记录下载、切分），外加内置 PDF 上传；参数表单按 `tasks.yaml` 生成 |
+| 索引构建 | `stage: index` 的任务（导入索引、重算向量），当前 sqlite / BM25 状态和最近运行 |
 | 数据浏览 | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
-| RAG 问答 | 选语料和筛选条件提问，调用对应的 `/query` 接口，同时展示大模型回答与命中 chunk |
+| RAG 问答 | 选语料和筛选条件提问，调用对应的 `/query` 接口；筛选控件由 `/api/schema` 生成 |
 
-打开概览就能看到当前卡在哪一步：没有 PDF 时引导去采集；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去导入；都就绪后引导去数据浏览验证。
+打开概览就能看到当前卡在哪一步：结构有差异（或还没建表）时引导去应用结构；没有 PDF 时引导去准备；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去构建；都就绪后引导去数据浏览验证。
 
-下载、切分、导入都放进后台任务队列，串行执行。页面顶部的任务横幅会显示服务端正在跑的任务，右下角面板显示完整进度和日志，可以取消；离开页面任务会继续跑。任务状态只存在内存里，服务重启后清空。
+下载、切分、导入、重算向量、应用结构都放进后台任务队列，串行执行。页面顶部的任务横幅会显示服务端正在跑的任务，右下角面板显示完整进度和日志，可以取消；离开页面任务会继续跑。任务运行记录写在 `data/runs/index.jsonl`，服务重启后仍能看到历史。
 
-导入期间查询接口返回 503（detail 为「索引正在更新…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
+导入或重算向量期间查询接口返回 503（detail 为「索引正在更新…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
 
 上传的文件放到 `corpus/01_raw/annual_reports/<代码>/`，文件名建议 `<代码>_<标题>_<年份>.pdf`；切分脚本从目录和文件名推断股票代码与报告期。同名文件默认拒绝，勾选覆盖才会替换。
 
@@ -219,17 +295,20 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 - `GET /api/pipeline/status`（`?refresh=1` 跳过 4 秒缓存）
 - `POST /financial_report/query`、`POST /investor_materials/query`、`POST /knowledge/query`（RAG 问答页使用）
-- `POST /api/download`、`POST /api/upload`、`POST /api/split`、`POST /api/ingest`
+- `GET /api/tasks`、`POST /api/tasks/{task_id}`（body 为 `{"values": {...}}`）
+- `GET /api/schema`（字段元数据、表 / collection / BM25 推导结果、DDL 差异）
+- `POST /api/upload`
 - `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`
+- `GET /api/runs`
 - `GET /api/stats`、`GET /api/options`、`GET /api/sources`、`GET /api/uploads`
 - `GET /api/sqlite/stats`、`GET /api/sqlite/rows`、`GET /api/sqlite/docs`
 - `GET /api/chroma/collections`、`GET /api/chroma/collections/{name}/items`
 
-`/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；只读文件与元信息，不加载 embedding 模型。
+`/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；阶段由 `tasks.yaml` 的 `inputs` / `outputs` 通配计数生成，新增任务不用改代码。它只读文件与元信息，不加载 embedding 模型。
 
-下载、上传、切分只写 `corpus/`，不碰索引；只有 `/api/ingest` 会改 sqlite / Chroma / BM25。
+`/api/tasks/{task_id}` 提交的任务和 `python main.py task run <id>` 走同一条 argv；上传只写 `corpus/`，内置的 `ingest`、`reembed`、`schema_apply` 会改 sqlite / Chroma / BM25。
 
-`config.yaml` 里的 `paths.raw_annual_dir`、`paths.split_annual_dir`、`paths.segments_annual_dir` 决定三个目录，`app.max_upload_mb` 和 `app.page_size` 决定上传上限与默认分页条数。
+`config.yaml` 里的 `paths.raw_annual_dir`、`paths.split_annual_dir`、`paths.segments_annual_dir` 决定三个目录，`app.max_upload_mb` 和 `app.page_size` 决定上传上限与默认分页条数。表名、BM25 文件名和 collection 名不再写进 `config.yaml`，由 `schema.yaml` 推导。
 
 ## 更换 embedding
 
@@ -244,4 +323,4 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 几十到上百份文档可以在单机上跑。这个结构不面向百万级文档，也不面向高并发在线服务。Chroma 存向量和同一套元信息；回答和重算向量都以 sqlite 里的原文为准。
 
-管理台没有鉴权，只适合本机或内网使用，默认只监听 `127.0.0.1`。下载 / 切分 / 导入串行执行，只有一个工作线程；任务记录保存在内存里，服务重启后清空。
+管理台没有鉴权，只适合本机或内网使用，默认只监听 `127.0.0.1`。数据准备、导入、重算与结构应用串行执行，只有一个工作线程；运行中的任务在内存里，历史记录追加到 `data/runs/index.jsonl`。

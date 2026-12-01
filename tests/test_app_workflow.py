@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from app.services import workflow
+from lite_rag import status as status_module
 from lite_rag.documents import source_doc_id
 from lite_rag.ingest import split_scan_dirs
 from lite_rag.meta import doc_meta_from_fields
@@ -25,19 +26,6 @@ def make_cfg(root: Path, *, model_name: str = "models/bge-m3") -> dict:
             "raw_annual_dir": "corpus/01_raw/annual_reports",
             "split_annual_dir": "corpus/03_splited/annual_reports",
             "segments_annual_dir": "corpus/02_processed/annual_reports",
-            "bm25_index": {
-                "financial_report": "data/financial_report_bm25.pkl",
-                "investor_materials": "data/investor_materials_bm25.pkl",
-                "knowledge": "data/knowledge_bm25.pkl",
-            },
-            "collections": {
-                "filing": "financial_report",
-                "ir_qa": "investor_materials",
-                "ir_activities": "investor_materials",
-                "research": "investor_materials",
-                "news": "investor_materials",
-                "investment_theory": "knowledge",
-            },
         },
     }
 
@@ -101,35 +89,69 @@ class WorkflowStatusTests(unittest.TestCase):
         return doc_id
 
     def _touch_bm25(self) -> None:
-        for raw in self.cfg["paths"]["bm25_index"].values():
-            path = self.root / raw
+        from lite_rag.store import bm25_paths
+
+        for path in bm25_paths(self.cfg).values():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"")
 
     # ---- 场景 ----
-    def test_empty_project_points_to_collect(self) -> None:
+    def _stage(self, data: dict, key: str) -> dict:
+        return next(item for item in data["stages"] if item["key"] == key)
+
+    def _init_schema(self) -> None:
+        """按 schema.yaml 建表，让“结构”阶段通过、后续场景专注于数据。"""
+        init_meta_db(self.root / "data" / "meta.db")
+
+    def test_stage_order_starts_with_schema(self) -> None:
         data = workflow.status(self.cfg, use_cache=False)
-        self.assertEqual(data["next_step"]["key"], "collect")
-        self.assertEqual(data["stages"][0]["status"], "todo")
+        self.assertEqual(
+            [item["key"] for item in data["stages"]],
+            ["schema", "prepare", "index", "verify"],
+        )
+
+    def test_empty_project_points_to_schema(self) -> None:
+        data = workflow.status(self.cfg, use_cache=False)
+        # 先建表（应用结构），再准备数据。
+        self.assertEqual(data["next_step"]["key"], "schema")
+        self.assertEqual(self._stage(data, "schema")["status"], "warn")
+        self.assertEqual(self._stage(data, "prepare")["status"], "todo")
         self.assertEqual(data["counts"]["pdf"], 0)
 
+    def test_empty_but_applied_schema_points_to_prepare(self) -> None:
+        self._init_schema()
+        data = workflow.status(self.cfg, use_cache=False)
+        self.assertEqual(data["next_step"]["key"], "prepare")
+        self.assertEqual(self._stage(data, "schema")["status"], "done")
+        self.assertEqual(self._stage(data, "prepare")["status"], "todo")
+
     def test_pdf_without_json_points_to_split(self) -> None:
+        self._init_schema()
         self._write_pdf()
         data = workflow.status(self.cfg, use_cache=False)
         self.assertEqual(data["counts"]["split_missing"], 1)
-        self.assertEqual(data["next_step"]["key"], "split")
-        self.assertEqual(data["stages"][1]["status"], "warn")
-        self.assertTrue(any(item["title"].endswith("份 PDF 待切分") for item in data["todo"]))
+        self.assertEqual(data["next_step"]["key"], "prepare")
+        self.assertEqual(self._stage(data, "prepare")["status"], "warn")
+        self.assertTrue(any(item["title"].endswith("份原始文件待切分") for item in data["todo"]))
 
-    def test_json_without_ingest_points_to_ingest(self) -> None:
+    def test_json_without_ingest_points_to_index(self) -> None:
         self._write_pdf()
         self._write_json()
         data = workflow.status(self.cfg, use_cache=False)
         self.assertEqual(data["counts"]["json"], 1)
         self.assertEqual(data["counts"]["pending_docs"], 1)
-        self.assertEqual(data["next_step"]["key"], "ingest")
-        self.assertEqual(data["stages"][1]["status"], "done")
-        self.assertEqual(data["stages"][2]["status"], "warn")
+        # 还没有 meta.db，先应用结构（建表）才能导入。
+        self.assertEqual(data["next_step"]["key"], "schema")
+        self.assertEqual(self._stage(data, "schema")["status"], "warn")
+        self.assertEqual(self._stage(data, "index")["status"], "warn")
+
+    def test_json_with_schema_applied_points_to_index(self) -> None:
+        self._init_schema()
+        self._write_pdf()
+        self._write_json()
+        data = workflow.status(self.cfg, use_cache=False)
+        self.assertEqual(data["next_step"]["key"], "index")
+        self.assertEqual(self._stage(data, "schema")["status"], "done")
 
     def test_ingested_but_bm25_missing_is_an_error(self) -> None:
         self._write_pdf()
@@ -138,9 +160,9 @@ class WorkflowStatusTests(unittest.TestCase):
         data = workflow.status(self.cfg, use_cache=False)
         self.assertEqual(data["counts"]["ingested_docs"], 1)
         self.assertEqual(data["counts"]["pending_docs"], 0)
-        self.assertEqual(data["next_step"]["key"], "ingest")
+        self.assertEqual(data["next_step"]["key"], "index")
         self.assertTrue(data["index"]["bm25_missing"])
-        self.assertEqual(data["stages"][3]["status"], "warn")
+        self.assertEqual(self._stage(data, "verify")["status"], "warn")
         self.assertTrue(any(item["level"] == "err" for item in data["todo"]))
         self.assertIn("models/bge-m3", data["index"]["db_models"])
 
@@ -149,10 +171,10 @@ class WorkflowStatusTests(unittest.TestCase):
         path = self._write_json()
         self._ingest(path, embed_model="old-model")
         self._touch_bm25()
-        with mock.patch.object(workflow, "_vector_total", return_value=(1, 2, False)):
+        with mock.patch.object(status_module, "_vector_total", return_value=(1, 2, False)):
             data = workflow.status(self.cfg, use_cache=False)
         self.assertTrue(data["index"]["model_mismatch"])
-        self.assertEqual(data["next_step"]["key"], "ingest")
+        self.assertEqual(data["next_step"]["key"], "index")
         self.assertTrue(any("embedding 模型" in item["title"] for item in data["todo"]))
 
     def test_all_ready_points_to_verify(self) -> None:
@@ -160,7 +182,7 @@ class WorkflowStatusTests(unittest.TestCase):
         path = self._write_json()
         self._ingest(path)
         self._touch_bm25()
-        with mock.patch.object(workflow, "_vector_total", return_value=(1, 2, False)):
+        with mock.patch.object(status_module, "_vector_total", return_value=(1, 2, False)):
             data = workflow.status(self.cfg, use_cache=False)
         self.assertEqual(data["next_step"]["key"], "verify")
         self.assertEqual([item["status"] for item in data["stages"]], ["done", "done", "done", "done"])
@@ -175,7 +197,7 @@ class WorkflowStatusTests(unittest.TestCase):
         data = workflow.status(self.cfg, use_cache=False)
         self.assertEqual(data["counts"]["orphan_docs"], 1)
         # PDF 还在，所以下一步是先重新切分；孤儿文档随后在导入时清理。
-        self.assertEqual(data["next_step"]["key"], "split")
+        self.assertEqual(data["next_step"]["key"], "prepare")
         self.assertTrue(any("已不在 JSON 目录" in item["title"] for item in data["todo"]))
 
     def test_cache_returns_same_payload(self) -> None:

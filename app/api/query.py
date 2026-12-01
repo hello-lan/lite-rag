@@ -1,6 +1,7 @@
-"""检索与回答接口。knowledge、financial_report、investor_materials 分路径，请求字段不混用。"""
+"""检索与回答接口：每个语料一条 /<scope>/retrieve 与 /<scope>/query。
 
-from __future__ import annotations
+筛选字段来自 schema.yaml（role: meta），加字段不需要改这里。
+"""
 
 import copy
 from typing import Any
@@ -9,32 +10,14 @@ from fastapi import APIRouter, HTTPException
 
 from app.deps import AppState
 from app.responses import UTF8JSONResponse, exit_message
-from app.schemas import (
-    FILING_HIT_KEYS,
-    INVESTOR_HIT_KEYS,
-    KNOWLEDGE_HIT_KEYS,
-    FilingQueryRequest,
-    FilingQueryResponse,
-    FilingRetrieveRequest,
-    FilingRetrieveResponse,
-    InvestorMaterialsQueryRequest,
-    InvestorMaterialsQueryResponse,
-    InvestorMaterialsRetrieveRequest,
-    InvestorMaterialsRetrieveResponse,
-    KnowledgeQueryRequest,
-    KnowledgeQueryResponse,
-    KnowledgeRetrieveRequest,
-    KnowledgeRetrieveResponse,
-    QueryBody,
-    RetrieveBody,
-    hit_keys,
-)
+from app.schemas import SCOPE_MODELS, hit_keys
+from lite_rag import schema as schema_mod
 from lite_rag.answer import generate_answer
 from lite_rag.config import resolve_path
 from lite_rag.search import retrieve
 from lite_rag.store import keep_model_loaded, model_is_loaded
 
-_INDEX_BUSY_DETAIL = "索引正在更新（下载 / 切分 / 导入任务执行中），请稍后重试"
+_INDEX_BUSY_DETAIL = "索引正在更新（采集 / 切分 / 导入任务执行中），请稍后重试"
 
 
 def _project_hits(hits: list[dict], keys) -> list[dict]:
@@ -50,7 +33,7 @@ def build_query_router(state: AppState) -> APIRouter:
         if state.jobs.index_busy:
             raise HTTPException(status_code=503, detail=_INDEX_BUSY_DETAIL)
 
-    def _prepare(body: RetrieveBody) -> dict:
+    def _prepare(body) -> dict:
         prepared = copy.deepcopy(cfg)
         if body.mode is not None:
             prepared["retrieval"]["mode"] = body.mode
@@ -58,62 +41,36 @@ def build_query_router(state: AppState) -> APIRouter:
             prepared["retrieval"]["top_k"] = body.top_k
         return prepared
 
-    def _retrieve_hits(prepared: dict, body: RetrieveBody) -> list[dict]:
-        if isinstance(body, KnowledgeRetrieveRequest):
-            filters = {
-                "scope": "knowledge",
-                "doc_type": body.doc_type,
-                "figure": body.figure,
-                "occasion": body.occasion,
-                "year": body.year,
-            }
-        elif isinstance(body, InvestorMaterialsRetrieveRequest):
-            filters = {
-                "scope": "investor_materials",
-                "doc_type": body.doc_type,
-                "stock_name": body.stock_name,
-                "stock_code": body.stock_code,
-                "year": body.year,
-            }
-        else:
-            filters = {
-                "scope": "financial_report",
-                "doc_type": "filing",
-                "stock_name": body.stock_name,
-                "stock_code": body.stock_code,
-                "period": body.period,
-                "section": body.section,
-                "entity": body.entity,
-            }
-        try:
-            return retrieve(prepared, body.question, **filters)
-        except SystemExit as exc:
-            raise HTTPException(status_code=400, detail=exit_message(exc)) from exc
+    def _filters(body, scope: str) -> dict[str, Any]:
+        item = schema_mod.scope(scope)
+        filters: dict[str, Any] = {"scope": scope}
+        doc_type = getattr(body, "doc_type", None)
+        if doc_type:
+            filters["doc_type"] = doc_type
+        for name in item.meta_fields:
+            value = getattr(body, name, None)
+            if value not in (None, ""):
+                filters[name] = value
+        return filters
 
-    def _chosen_output(body: QueryBody, prepared: dict) -> str:
-        if body.output is not None:
+    def _chosen_output(body, prepared: dict) -> str:
+        if getattr(body, "output", None) is not None:
             return body.output
         return "both" if prepared["llm"].get("enabled") else "hits"
 
-    def _run(body: RetrieveBody, keys) -> tuple[dict, list[dict], list[dict]]:
-        prepared = _prepare(body)
-        selected = hit_keys(body.hit_fields, keys)
-        with query_lock:
-            raw_hits = _retrieve_hits(prepared, body)
-            hits = _project_hits(raw_hits, selected)
-        return prepared, raw_hits, hits
+    def _retrieve_hits(prepared: dict, body, scope: str) -> list[dict]:
+        try:
+            return retrieve(prepared, body.question, **_filters(body, scope))
+        except SystemExit as exc:
+            raise HTTPException(status_code=400, detail=exit_message(exc)) from exc
 
-    def _query_content(
-        body: QueryBody,
-        collection: str,
-        keys,
-    ) -> tuple[dict, int]:
+    def _query_content(body, scope: str, keys) -> tuple[dict, int]:
         prepared = _prepare(body)
         chosen = _chosen_output(body, prepared)
         selected = hit_keys(body.hit_fields, keys)
         with query_lock:
             try:
-                raw_hits = _retrieve_hits(prepared, body)
+                raw_hits = _retrieve_hits(prepared, body, scope)
             except HTTPException:
                 raise
             hits = _project_hits(raw_hits, selected)
@@ -125,7 +82,7 @@ def build_query_router(state: AppState) -> APIRouter:
                     return (
                         {
                             "detail": exit_message(exc),
-                            "collection": collection,
+                            "collection": scope,
                             "mode": prepared["retrieval"]["mode"],
                             "output": chosen,
                             "hits": hits,
@@ -134,7 +91,7 @@ def build_query_router(state: AppState) -> APIRouter:
                     )
         content: dict[str, Any] = {
             "question": body.question,
-            "collection": collection,
+            "collection": scope,
             "mode": prepared["retrieval"]["mode"],
             "output": chosen,
         }
@@ -144,7 +101,40 @@ def build_query_router(state: AppState) -> APIRouter:
             content["answer"] = answer
         return content, 200
 
-    # ---- health ----
+    def _register(scope: str, models: dict[str, Any]) -> None:
+        reconcile_request = models["retrieve_request"]
+        query_request = models["query_request"]
+        keys = models["hit_keys"]
+
+        @router.post(
+            f"/{scope}/retrieve",
+            response_model=models["retrieve_response"],
+            name=f"retrieve_{scope}",
+        )
+        def retrieve_route(body: reconcile_request):  # type: ignore[valid-type]
+            _guard()
+            prepared = _prepare(body)
+            with query_lock:
+                raw_hits = _retrieve_hits(prepared, body, scope)
+            hits = _project_hits(raw_hits, hit_keys(body.hit_fields, keys))
+            return UTF8JSONResponse(
+                content={
+                    "question": body.question,
+                    "collection": scope,
+                    "mode": prepared["retrieval"]["mode"],
+                    "hits": hits,
+                }
+            )
+
+        @router.post(f"/{scope}/query", response_model=models["query_response"], name=f"query_{scope}")
+        def query_route(body: query_request):  # type: ignore[valid-type]
+            _guard()
+            content, status = _query_content(body, scope, keys)
+            return UTF8JSONResponse(status_code=status, content=content)
+
+    for scope, models in SCOPE_MODELS.items():
+        _register(scope, models)
+
     @router.get("/health")
     def health() -> dict:
         db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
@@ -157,66 +147,6 @@ def build_query_router(state: AppState) -> APIRouter:
             "index_busy": state.jobs.index_busy,
             "active_job": active.snapshot() if active is not None else None,
         }
-
-    # ---- knowledge ----
-    @router.post("/knowledge/retrieve", response_model=KnowledgeRetrieveResponse)
-    def retrieve_knowledge(body: KnowledgeRetrieveRequest) -> UTF8JSONResponse:
-        _guard()
-        prepared, _raw, hits = _run(body, KNOWLEDGE_HIT_KEYS)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "knowledge",
-                "mode": prepared["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    @router.post("/knowledge/query", response_model=KnowledgeQueryResponse)
-    def query_knowledge(body: KnowledgeQueryRequest) -> UTF8JSONResponse:
-        _guard()
-        content, status = _query_content(body, "knowledge", KNOWLEDGE_HIT_KEYS)
-        return UTF8JSONResponse(status_code=status, content=content)
-
-    # ---- financial_report ----
-    @router.post("/financial_report/retrieve", response_model=FilingRetrieveResponse)
-    def retrieve_financial_report(body: FilingRetrieveRequest) -> UTF8JSONResponse:
-        _guard()
-        prepared, _raw, hits = _run(body, FILING_HIT_KEYS)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "financial_report",
-                "mode": prepared["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    @router.post("/financial_report/query", response_model=FilingQueryResponse)
-    def query_financial_report(body: FilingQueryRequest) -> UTF8JSONResponse:
-        _guard()
-        content, status = _query_content(body, "financial_report", FILING_HIT_KEYS)
-        return UTF8JSONResponse(status_code=status, content=content)
-
-    # ---- investor_materials ----
-    @router.post("/investor_materials/retrieve", response_model=InvestorMaterialsRetrieveResponse)
-    def retrieve_investor_materials(body: InvestorMaterialsRetrieveRequest) -> UTF8JSONResponse:
-        _guard()
-        prepared, _raw, hits = _run(body, INVESTOR_HIT_KEYS)
-        return UTF8JSONResponse(
-            content={
-                "question": body.question,
-                "collection": "investor_materials",
-                "mode": prepared["retrieval"]["mode"],
-                "hits": hits,
-            }
-        )
-
-    @router.post("/investor_materials/query", response_model=InvestorMaterialsQueryResponse)
-    def query_investor_materials(body: InvestorMaterialsQueryRequest) -> UTF8JSONResponse:
-        _guard()
-        content, status = _query_content(body, "investor_materials", INVESTOR_HIT_KEYS)
-        return UTF8JSONResponse(status_code=status, content=content)
 
     return router
 

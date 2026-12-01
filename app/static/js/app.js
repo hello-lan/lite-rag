@@ -133,12 +133,19 @@
   };
   RAG.jobLabel = (status) => STATUS_LABEL[status] || status;
 
-  const KIND_LABEL = {
-    download: "年报下载",
-    split: "文档切分",
-    ingest: "导入索引",
+  // 任务标题来自 tasks.yaml，不再在这里硬编码。
+  const taskLabels = {};
+  RAG.kindLabel = (kind) => taskLabels[kind] || kind || "任务";
+  RAG.loadTaskLabels = async function () {
+    try {
+      const data = await RAG.get("/api/tasks");
+      (data.tasks || []).forEach((task) => {
+        taskLabels[task.id] = task.label;
+      });
+    } catch (_err) {
+      // 任务配置读不到时退回显示任务 id
+    }
   };
-  RAG.kindLabel = (kind) => KIND_LABEL[kind] || kind || "任务";
 
   /** 读取流水线状态。5 秒内的重复调用走缓存，force=true 时跳过。 */
   const pipeline = { at: 0, data: null, promise: null };
@@ -402,8 +409,10 @@
   document.addEventListener("DOMContentLoaded", () => {
     initDrawer();
     initBanner();
-    refreshHealth();
-    RAG.loadFlowBar();
+    RAG.loadTaskLabels().then(() => {
+      refreshHealth();
+      RAG.loadFlowBar();
+    });
     setInterval(refreshHealth, 5000);
   });
 

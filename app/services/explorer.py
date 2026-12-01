@@ -381,8 +381,9 @@ def sources(cfg: dict, stock_code: str | None = None) -> dict[str, Any]:
 def overview(cfg: dict) -> dict[str, Any]:
     stats = db_stats(cfg)
     bm25: dict[str, Any] = {}
-    for scope, raw in (cfg["paths"].get("bm25_index") or {}).items():
-        path = resolve_path(cfg, raw)
+    from lite_rag.store import bm25_paths
+
+    for scope, path in bm25_paths(cfg).items():
         bm25[scope] = {
             "path": _relative(cfg, path),
             "exists": path.is_file(),

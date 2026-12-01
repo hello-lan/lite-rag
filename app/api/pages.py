@@ -1,4 +1,4 @@
-"""管理页面：概览、下载、上传、切分、导入、数据浏览。"""
+"""管理页面：概览、索引结构、数据准备、索引构建、数据浏览、检索验证。"""
 
 from __future__ import annotations
 
@@ -9,11 +9,12 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from app.deps import AppState
+from lite_rag import schema as schema_mod
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-# 侧边栏按流水线阶段分组，和页面里的流程条使用同一套 key。
+# 侧边栏和页面里的流程条使用同一套 key，与 lite_rag.status 的阶段一致。
 NAV_GROUPS = [
     {
         "key": "overview",
@@ -21,22 +22,19 @@ NAV_GROUPS = [
         "items": [{"key": "index", "path": "/", "label": "概览"}],
     },
     {
-        "key": "collect",
-        "label": "数据采集",
-        "items": [
-            {"key": "download", "path": "/download", "label": "年报下载"},
-            {"key": "upload", "path": "/upload", "label": "PDF 上传"},
-        ],
+        "key": "schema",
+        "label": "索引结构",
+        "items": [{"key": "schema", "path": "/schema", "label": "schema.yaml"}],
     },
     {
-        "key": "split",
-        "label": "数据处理",
-        "items": [{"key": "split", "path": "/split", "label": "文档切分"}],
+        "key": "prepare",
+        "label": "数据准备",
+        "items": [{"key": "prepare", "path": "/prepare", "label": "采集与切分"}],
     },
     {
-        "key": "ingest",
+        "key": "index",
         "label": "索引构建",
-        "items": [{"key": "ingest", "path": "/ingest", "label": "导入索引"}],
+        "items": [{"key": "build", "path": "/build", "label": "导入与重算"}],
     },
     {
         "key": "verify",
@@ -48,16 +46,45 @@ NAV_GROUPS = [
     },
 ]
 
+FLOW_STEPS = [
+    {"key": "schema", "label": "索引结构", "path": "/schema"},
+    {"key": "prepare", "label": "数据准备", "path": "/prepare"},
+    {"key": "index", "label": "索引构建", "path": "/build"},
+    {"key": "verify", "label": "检索验证", "path": "/data"},
+]
+
 # 页面 → 流程阶段。概览自己就是驾驶舱，不再重复显示流程条。
 FLOW_STEP = {
     "index": "",
-    "download": "collect",
-    "upload": "collect",
-    "split": "split",
-    "ingest": "ingest",
+    "prepare": "prepare",
+    "schema": "schema",
+    "build": "index",
     "query": "verify",
     "data": "verify",
 }
+
+
+def scopes_info() -> list[dict]:
+    return [
+        {
+            "name": name,
+            "label": item.label,
+            "table": item.table,
+            "collection": item.collection,
+            "types": [{"value": key, "label": value} for key, value in item.types.items()],
+            "fields": [
+                {
+                    "name": defined.name,
+                    "label": defined.label,
+                    "role": defined.role,
+                    "type": defined.type,
+                    "values": dict(defined.values),
+                }
+                for defined in item.fields.values()
+            ],
+        }
+        for name, item in schema_mod.load_schema().scopes.items()
+    ]
 
 
 def build_pages_router(state: AppState) -> APIRouter:
@@ -75,7 +102,9 @@ def build_pages_router(state: AppState) -> APIRouter:
                 "nav_groups": nav_groups,
                 "active": key,
                 "flow_step": FLOW_STEP.get(key, ""),
+                "flow_steps": FLOW_STEPS,
                 "scopes": list(state.scopes),
+                "scopes_info": scopes_info(),
             },
         )
 
@@ -83,21 +112,17 @@ def build_pages_router(state: AppState) -> APIRouter:
     def index(request: Request) -> HTMLResponse:
         return _render(request, "index.html", "index")
 
-    @router.get("/download", response_class=HTMLResponse)
-    def download(request: Request) -> HTMLResponse:
-        return _render(request, "download.html", "download")
+    @router.get("/prepare", response_class=HTMLResponse)
+    def prepare(request: Request) -> HTMLResponse:
+        return _render(request, "prepare.html", "prepare")
 
-    @router.get("/upload", response_class=HTMLResponse)
-    def upload(request: Request) -> HTMLResponse:
-        return _render(request, "upload.html", "upload")
+    @router.get("/schema", response_class=HTMLResponse)
+    def schema(request: Request) -> HTMLResponse:
+        return _render(request, "schema.html", "schema")
 
-    @router.get("/split", response_class=HTMLResponse)
-    def split(request: Request) -> HTMLResponse:
-        return _render(request, "split.html", "split")
-
-    @router.get("/ingest", response_class=HTMLResponse)
-    def ingest(request: Request) -> HTMLResponse:
-        return _render(request, "ingest.html", "ingest")
+    @router.get("/build", response_class=HTMLResponse)
+    def build(request: Request) -> HTMLResponse:
+        return _render(request, "build.html", "build")
 
     @router.get("/data", response_class=HTMLResponse)
     def data(request: Request) -> HTMLResponse:

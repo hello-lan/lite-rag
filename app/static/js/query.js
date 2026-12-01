@@ -3,31 +3,85 @@
 
   const el = (id) => document.getElementById(id);
 
-  const ENDPOINTS = {
-    financial_report: "/financial_report/query",
-    investor_materials: "/investor_materials/query",
-    knowledge: "/knowledge/query",
+  const state = {
+    scope: "",
+    busy: false,
+    scopes: [],
+    byName: {},
+    docTypeLabel: {},
+    hits: [],
   };
 
-  const SCOPE_LABEL = {
-    financial_report: "定期报告",
-    investor_materials: "投资者材料",
-    knowledge: "投资通识",
-  };
+  function scopeMeta(name) {
+    return state.byName[name] || null;
+  }
 
-  const DOC_TYPE_LABEL = {
-    filing: "定期报告",
-    ir_qa: "互动问答",
-    ir_activities: "投资者关系活动记录",
-    research: "研报",
-    news: "新闻",
-    investment_theory: "投资理论",
-    beginner: "入门答疑",
-  };
+  // ---------------- 按 schema 生成筛选控件 ----------------
+  function fieldControl(scope, field) {
+    const id = `f-${scope}-${field.name}`;
+    const attrs = `id="${id}" data-field="${RAG.escape(field.name)}" data-type="${RAG.escape(
+      field.type || "text"
+    )}"`;
+    const values = field.values || {};
+    const keys = Object.keys(values);
+    if (field.type === "enum" && keys.length) {
+      const options = keys
+        .map((key) => `<option value="${RAG.escape(key)}">${RAG.escape(values[key])}</option>`)
+        .join("");
+      return `<select ${attrs}><option value="">不限</option>${options}</select>`;
+    }
+    if (field.type === "int" || field.type === "float") {
+      const min = field.min === null || field.min === undefined ? "" : ` min="${field.min}"`;
+      const max = field.max === null || field.max === undefined ? "" : ` max="${field.max}"`;
+      const step = field.type === "float" ? ' step="0.1"' : ' step="1"';
+      return `<input type="number"${min}${max}${step} ${attrs}>`;
+    }
+    const placeholder = field.pattern ? `格式 ${field.pattern}` : "";
+    return `<input type="text" placeholder="${RAG.escape(placeholder)}" ${attrs}>`;
+  }
 
-  const state = { scope: "financial_report", busy: false };
+  function renderFilters() {
+    const box = el("filter-groups");
+    box.innerHTML = "";
+    state.scopes.forEach((scope) => {
+      const group = document.createElement("div");
+      group.className = "form-grid filter-group";
+      group.id = `filters-${scope.name}`;
+      const fields = (scope.fields || []).filter((field) => field.role === "meta");
+      let inner = "";
+      if ((scope.types || []).length) {
+        const options = scope.types
+          .map((item) => `<option value="${RAG.escape(item.value)}">${RAG.escape(item.label)}</option>`)
+          .join("");
+        inner += `<div class="field">
+            <label for="dt-${RAG.escape(scope.name)}">材料类型</label>
+            <select id="dt-${RAG.escape(scope.name)}" data-field="doc_type" data-type="text">
+              <option value="">不限类型</option>${options}
+            </select>
+          </div>`;
+      }
+      inner += fields
+        .map(
+          (field) => `<div class="field">
+            <label for="f-${RAG.escape(scope.name)}-${RAG.escape(field.name)}">${RAG.escape(field.label)}</label>
+            ${fieldControl(scope.name, field)}
+          </div>`
+        )
+        .join("");
+      group.innerHTML = inner || '<div class="muted small">这套语料没有可筛选字段</div>';
+      box.appendChild(group);
+    });
+    switchScope();
+  }
 
-  // ---------------- 语料切换 ----------------
+  function renderScopes() {
+    const select = el("scope");
+    select.innerHTML = state.scopes
+      .map((scope) => `<option value="${RAG.escape(scope.name)}">${RAG.escape(scope.label)}</option>`)
+      .join("");
+    state.scope = state.scopes.length ? state.scopes[0].name : "";
+  }
+
   function switchScope() {
     state.scope = el("scope").value;
     document.querySelectorAll(".filter-group").forEach((group) => {
@@ -66,12 +120,10 @@
     if (group) {
       group.querySelectorAll("[data-field]").forEach((input) => {
         const key = input.getAttribute("data-field");
+        const type = input.getAttribute("data-type");
         const value = String(input.value || "").trim();
-        if (!value) {
-          delete body[key];
-          return;
-        }
-        body[key] = key === "year" ? Number(value) : value;
+        if (!value) return;
+        body[key] = type === "int" || type === "float" ? Number(value) : value;
       });
     }
     Object.keys(body).forEach((key) => {
@@ -87,6 +139,11 @@
       : "";
   }
 
+  function scopeHint(name) {
+    const meta = scopeMeta(name);
+    return meta ? meta.label : name;
+  }
+
   function renderAnswer(answer, info) {
     const card = el("answer-card");
     if (!answer) {
@@ -96,19 +153,19 @@
     }
     card.classList.remove("hidden");
     el("answer-body").textContent = answer;
-    el("answer-hint").textContent = info ? `${SCOPE_LABEL[info.collection] || info.collection} · ${info.mode}` : "";
+    el("answer-hint").textContent = info ? `${scopeHint(info.collection)} · ${info.mode}` : "";
   }
 
+  /** 来源摘要：标题 + 本语料所有 meta / sqlite 字段。 */
   function hitSource(hit) {
+    const meta = scopeMeta(hit.scope || state.scope);
     const bits = [hit.title || hit.source_name || ""];
-    if (hit.stock_name) bits.push(hit.stock_name);
-    if (hit.period) bits.push(hit.period);
-    if (hit.year) bits.push(String(hit.year));
-    if (hit.published_on) bits.push(hit.published_on);
-    if (hit.figure) bits.push(hit.figure);
-    if (hit.occasion) bits.push(hit.occasion);
-    if (hit.section) bits.push(hit.section);
-    if (hit.entity) bits.push(hit.entity);
+    (meta ? meta.fields : []).forEach((field) => {
+      if (field.role === "embed") return;
+      const value = hit[field.name];
+      if (value === null || value === undefined || value === "") return;
+      bits.push(String(value));
+    });
     return bits.filter(Boolean).join(" · ");
   }
 
@@ -121,12 +178,12 @@
     const tbody = el("hit-rows");
     const hint = el("hits-hint");
     if (!hits || !hits.length) {
-      hint.textContent = info ? `${SCOPE_LABEL[info.collection] || info.collection} · ${info.mode}` : "";
+      hint.textContent = info ? `${scopeHint(info.collection)} · ${info.mode}` : "";
       tbody.innerHTML = '<tr><td colspan="4" class="empty">没有命中，换个说法或放宽筛选条件</td></tr>';
       return;
     }
     hint.textContent = `${hits.length} 条${
-      info ? ` · ${SCOPE_LABEL[info.collection] || info.collection} · ${info.mode}` : ""
+      info ? ` · ${scopeHint(info.collection)} · ${info.mode}` : ""
     }`;
     tbody.innerHTML = hits
       .map((hit) => {
@@ -134,7 +191,7 @@
           typeof hit.score === "number"
             ? `${hit.score_name || ""} ${hit.score.toFixed(4)}`.trim()
             : "-";
-        const docType = DOC_TYPE_LABEL[hit.doc_type] || hit.doc_type || "";
+        const docType = state.docTypeLabel[hit.doc_type] || hit.doc_type || "";
         return `<tr>
             <td class="num">${RAG.escape(hit.rank)}</td>
             <td class="mono small">${RAG.escape(score)}</td>
@@ -190,10 +247,10 @@
     button.disabled = true;
     button.textContent = "查询中…";
     showError("");
-    el("query-hint").textContent = `请求 ${ENDPOINTS[state.scope]}`;
+    el("query-hint").textContent = `请求 /${state.scope}/query`;
     try {
       // 直接用 fetch：大模型失败时接口返回 502 且仍带 hits，需要同时展示。
-      const result = await postJson(ENDPOINTS[state.scope], body);
+      const result = await postJson(`/${encodeURIComponent(state.scope)}/query`, body);
       const data = result.data || {};
       if (!result.ok) {
         showError(detailText(data) || `HTTP ${result.status}`);
@@ -209,7 +266,7 @@
       if (result.ok) {
         showError("");
         el("query-hint").textContent = data.collection
-          ? `${SCOPE_LABEL[data.collection] || data.collection} · ${data.mode} · ${data.output}`
+          ? `${scopeHint(data.collection)} · ${data.mode} · ${data.output}`
           : "";
       }
     } catch (err) {
@@ -221,11 +278,28 @@
     }
   }
 
+  async function loadSchema() {
+    const data = await RAG.get("/api/schema");
+    state.scopes = data.scopes || [];
+    state.byName = {};
+    state.docTypeLabel = {};
+    state.scopes.forEach((scope) => {
+      state.byName[scope.name] = scope;
+      (scope.types || []).forEach((item) => {
+        state.docTypeLabel[item.value] = item.label;
+      });
+    });
+    renderScopes();
+    renderFilters();
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     el("scope").addEventListener("change", switchScope);
     el("query-form").addEventListener("submit", submit);
     el("query-form").addEventListener("input", refreshFiltersHint);
     el("query-form").addEventListener("change", refreshFiltersHint);
-    switchScope();
+    loadSchema().catch((err) => {
+      el("filter-groups").innerHTML = `<div class="notice err">${RAG.escape(err.message)}</div>`;
+    });
   });
 })();

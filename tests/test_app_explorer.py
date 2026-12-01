@@ -19,19 +19,6 @@ def make_cfg(root: Path) -> dict:
             "chroma_dir": "data/chroma",
             "raw_annual_dir": "corpus/01_raw/annual_reports",
             "split_annual_dir": "corpus/03_splited/annual_reports",
-            "bm25_index": {
-                "financial_report": "data/financial_report_bm25.pkl",
-                "investor_materials": "data/investor_materials_bm25.pkl",
-                "knowledge": "data/knowledge_bm25.pkl",
-            },
-            "collections": {
-                "filing": "financial_report",
-                "ir_qa": "investor_materials",
-                "ir_activities": "investor_materials",
-                "research": "investor_materials",
-                "news": "investor_materials",
-                "investment_theory": "knowledge",
-            },
         },
     }
 

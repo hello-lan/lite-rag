@@ -24,9 +24,9 @@
       <div class="field">
         <label for="doc-scope">scope</label>
         <select id="doc-scope">
-          <option value="financial_report">定期报告</option>
-          <option value="investor_materials">投资者材料</option>
-          <option value="knowledge">投资通识</option>
+          {% for scope in scopes_info %}
+          <option value="{{ scope.name }}">{{ scope.label }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="field" style="flex: 1; min-width: 220px">
@@ -56,9 +56,9 @@
       <div class="field">
         <label for="scope">scope</label>
         <select id="scope">
-          <option value="financial_report">定期报告</option>
-          <option value="investor_materials">投资者材料</option>
-          <option value="knowledge">投资通识</option>
+          {% for scope in scopes_info %}
+          <option value="{{ scope.name }}">{{ scope.label }}</option>
+          {% endfor %}
         </select>
       </div>
       <div class="field">

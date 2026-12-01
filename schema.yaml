@@ -1,0 +1,58 @@
+# 索引结构：三套语料，每条 chunk 有哪些字段、每个字段去哪儿。
+#
+# role 三选一：
+#   embed  = 正文：存 sqlite，并编码成向量（每个语料恰好一个，只能是文本）
+#   meta   = 元数据：存 sqlite，并写一份进 Chroma metadata；因此可被筛选
+#   sqlite = 只存 sqlite：能出现在命中和浏览里，但不可筛选
+#
+# 引擎自己加（不用写）：id、source_doc_id、source_name、source_path、chunk_idx、
+#   split_config、embed_model_name、created_at
+# 脚本要传但语义固定（不用写）：doc_type（取值见 types；多类型语料才写入 Chroma）、
+#   title（展示名，只进 sqlite）
+#
+# 表名 = <语料>_chunks，BM25 = data/<语料>_bm25.pkl，collection = <语料>，全部推导。
+# 改完先看差异：python main.py schema check
+# 确认后应用：  python main.py schema apply
+
+financial_report:
+  label: 定期报告
+  types:
+    filing: 定期报告
+  fields:
+    chunk_text:   {label: 正文, role: embed}
+    stock_name:   {label: 股票简称, role: meta}
+    stock_code:   {label: 股票代码, role: meta, pattern: '^\d{6}$'}
+    period:       {label: 报告期, role: meta, pattern: '^20\d{2}(Q[1-4]|H[12])?$'}
+    section:      {label: 章节, role: meta, type: enum,
+                   values: {profile: 公司与业务, mda: 经营讨论, material: 重要事项,
+                            governance: 股东与治理, financials: 财务报表, notes: 附注, other: 其他}}
+    entity:       {label: 报表口径, role: meta, type: enum,
+                   values: {consolidated: 合并, parent: 母公司}}
+    published_on: {label: 公告日期, role: sqlite}
+
+investor_materials:
+  label: 投资者材料
+  types:
+    ir_qa: 互动问答
+    ir_activities: 投资者关系活动记录
+    research: 研报
+    news: 新闻
+  fields:
+    chunk_text: {label: 正文, role: embed}
+    stock_name: {label: 股票简称, role: meta}
+    stock_code: {label: 股票代码, role: meta, pattern: '^\d{6}$'}
+    year:       {label: 年份, role: meta, type: int, min: 1900, max: 2100}
+
+knowledge:
+  label: 投资通识
+  types:
+    investment_theory: 投资理论
+    beginner: 入门答疑
+  fields:
+    chunk_text:   {label: 正文, role: embed}
+    year:         {label: 年份, role: meta, type: int, min: 1900, max: 2100}
+    figure:       {label: 主要人物, role: meta, type: enum,
+                   values: {唐朝: 唐朝, buffett: 巴菲特, munger: 芒格}}
+    occasion:     {label: 场合, role: meta, type: enum,
+                   values: {letter: 致投资者的信, meeting: 股东大会, speech: 演讲, article: 文章}}
+    published_on: {label: 发布日期, role: sqlite}

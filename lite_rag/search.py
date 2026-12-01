@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from lite_rag import schema as schema_mod
 from lite_rag.config import resolve_path
 from lite_rag.meta import SearchFilter, public_meta
 from lite_rag.store import (
@@ -149,27 +150,9 @@ def retrieve(
     *,
     scope: str | None = None,
     doc_type: str | None = None,
-    stock_name: str | None = None,
-    stock_code: str | None = None,
-    year: int | None = None,
-    period: str | None = None,
-    section: str | None = None,
-    entity: str | None = None,
-    figure: str | None = None,
-    occasion: str | None = None,
+    **criteria,
 ) -> list[dict]:
-    filt = SearchFilter.parse(
-        scope=scope,
-        doc_type=doc_type,
-        stock_name=stock_name,
-        stock_code=stock_code,
-        year=year,
-        period=period,
-        section=section,
-        entity=entity,
-        figure=figure,
-        occasion=occasion,
-    )
+    filt = SearchFilter.parse(scope=scope, doc_type=doc_type, **criteria)
     mode = cfg["retrieval"]["mode"]
     top_k = int(cfg["retrieval"]["top_k"])
     candidate_k = int(cfg["retrieval"].get("candidate_k", max(top_k, 10)))
@@ -214,6 +197,7 @@ def retrieve(
         conn.close()
 
     hits = []
+    embed = schema_mod.embed_field(scope)
     for rank, row in enumerate(rows, start=1):
         hits.append(
             {
@@ -222,7 +206,7 @@ def retrieve(
                 "source_name": row["source_name"],
                 "source_path": row["source_path"],
                 "chunk_idx": int(row["chunk_idx"]),
-                "chunk_text": row["chunk_text"],
+                "chunk_text": row[embed],
                 "score": score_map.get(int(row["id"])),
                 "score_name": score_name,
                 **public_meta(row),

@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.deps import AppState
 from app.services import explorer
+from lite_rag import schema as schema_mod
+from lite_rag.config import resolve_path
 
 
 def build_data_router(state: AppState) -> APIRouter:
@@ -55,6 +57,57 @@ def build_data_router(state: AppState) -> APIRouter:
         limit: int = Query(default=500, ge=1, le=2000),
     ) -> dict[str, Any]:
         return _guard(explorer.list_docs, scope=scope, q=q, limit=limit)
+
+    @router.get("/schema")
+    def schema_detail() -> dict[str, Any]:
+        try:
+            loaded = schema_mod.load_schema()
+        except schema_mod.SchemaError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db_path = resolve_path(state.cfg, state.cfg["paths"]["meta_db"])
+        try:
+            plan = schema_mod.plan_ddl(db_path)
+            lines = plan.describe()
+            changes = len(plan.changes)
+            destructive = plan.destructive
+        except schema_mod.SchemaError as exc:
+            lines = [str(exc)]
+            changes = 0
+            destructive = False
+        scopes = []
+        for name, item in loaded.scopes.items():
+            scopes.append(
+                {
+                    "name": name,
+                    "label": item.label,
+                    "table": item.table,
+                    "collection": item.collection,
+                    "bm25": item.bm25,
+                    "types": [{"value": key, "label": value} for key, value in item.types.items()],
+                    "fields": [
+                        {
+                            "name": defined.name,
+                            "label": defined.label,
+                            "role": defined.role,
+                            "type": defined.type,
+                            "filterable": defined.role == "meta",
+                            "values": dict(defined.values),
+                            "pattern": defined.pattern,
+                            "min": defined.minimum,
+                            "max": defined.maximum,
+                        }
+                        for defined in item.fields.values()
+                    ],
+                    "chroma_fields": list(item.chroma_fields),
+                    "index_columns": list(item.index_columns),
+                    "embed_field": item.embed_field,
+                }
+            )
+        return {
+            "path": str(loaded.path),
+            "scopes": scopes,
+            "plan": {"lines": lines, "changes": changes, "destructive": destructive},
+        }
 
     @router.get("/chroma/collections")
     def chroma_collections() -> dict[str, Any]:

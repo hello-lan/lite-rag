@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
 log = logging.getLogger("split_annual_reports")
 
 SPLIT_ID = "annual-outline-v4"
+FULLTEXT_TITLE = "全文"
 KNOWN_SECTIONS = ("profile", "mda", "material", "governance", "financials", "notes", "other")
 
 # 超长小节滑窗参数（lite_rag 不再切分，改这里后需重跑本脚本）
@@ -1109,7 +1110,7 @@ def split_pdf(
                 fallback = True
                 body = "\n\n".join(text for text in page_texts if text.strip()).strip()
                 outline_segments = (
-                    [Segment(path=("全文",), start_page=0, end_page=page_count - 1, text=body)]
+                    [Segment(path=(FULLTEXT_TITLE,), start_page=0, end_page=page_count - 1, text=body)]
                     if body
                     else []
                 )

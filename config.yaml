@@ -36,19 +36,7 @@ paths:
   # 入库生成的 sqlite、BM25 和 Chroma 都放在 data/
   chroma_dir: data/chroma
   meta_db: data/meta.db
-  # 按 scope 分表，BM25 也按 scope 分开（表内 id 独立自增）
-  bm25_index:
-    financial_report: data/financial_report_bm25.pkl
-    investor_materials: data/investor_materials_bm25.pkl
-    knowledge: data/knowledge_bm25.pkl
-  # doc_type 对应的 Chroma collection。未列出的类型不写入向量。
-  collections:
-    filing: financial_report
-    ir_qa: investor_materials
-    ir_activities: investor_materials
-    research: investor_materials
-    news: investor_materials
-    investment_theory: knowledge
+  # 表名 / BM25 文件名 / collection 名由 schema.yaml 推导，不再写在这里
 
 llm:
   # HTTP：各语料 /query 不传 output 时，true 相当于 both，false 相当于 hits。

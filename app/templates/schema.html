@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}索引结构{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>索引结构</h1>
+    <p><span class="mono">schema.yaml</span> 是表、collection、字段的唯一来源。页面只读展示，改动请直接编辑文件，然后回到这里查看差异并应用。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <button id="refresh" type="button">重新检查</button>
+    <button class="primary" id="apply" type="button">应用结构</button>
+    <button id="reset" type="button">重置并应用</button>
+  </div>
+</div>
+
+<section class="card">
+  <h2>结构差异 <span class="hint" id="schema-path"></span></h2>
+  <div id="plan-badge" class="muted small">检查中…</div>
+  <pre class="plan" id="plan-lines"></pre>
+</section>
+
+<div id="scope-list" class="grid cols-2">
+  <div class="skeleton-row"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/schema.js"></script>
+{% endblock %}

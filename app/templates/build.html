@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}索引构建{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>索引构建</h1>
+    <p>把 <span class="mono">corpus/03_splited</span> 里的 JSON 写入 sqlite、Chroma 和 BM25。表名与 collection 名由 <span class="mono">schema.yaml</span> 推导。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <a class="button-link" href="/schema">查看索引结构</a>
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</div>
+
+<section class="card">
+  <h2>当前索引</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>scope</th><th>表名</th><th class="num">chunk 数</th><th class="num">文档数</th><th>BM25</th></tr>
+      </thead>
+      <tbody id="index-rows">
+        <tr><td colspan="5" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="muted small" id="index-hint"></div>
+</section>
+
+<section class="card">
+  <h2>构建任务 <span class="hint">stage: index</span></h2>
+  <div class="task-grid" id="task-grid">
+    <div class="skeleton-row"></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>最近运行</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>任务</th><th>状态</th><th>耗时</th><th>提交时间</th><th>说明</th></tr>
+      </thead>
+      <tbody id="run-rows">
+        <tr><td colspan="5" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/tasks.js"></script>
+<script src="/static/js/build.js"></script>
+{% endblock %}

@@ -164,7 +164,7 @@
           <td class="mono">${RAG.escape(item.name)}</td>
           <td>${(item.doc_types || []).map((t) => `<span class="badge">${RAG.escape(t)}</span>`).join(" ") || "-"}</td>
           <td class="num">${item.count === null ? "-" : RAG.fmtNum(item.count)}</td>
-          <td>${item.configured ? "已在 config" : '<span class="muted">未配置</span>'}</td>
+          <td>${item.configured ? "schema 内" : '<span class="muted">库里有、schema 没有</span>'}</td>
         </tr>`
       )
       .join("");

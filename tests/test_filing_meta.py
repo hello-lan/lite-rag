@@ -212,7 +212,7 @@ class FilingMetaTests(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            reset = init_meta_db(path)
+            reset = init_meta_db(path, reset=True)
             self.assertTrue(reset)
             conn = sqlite3.connect(path)
             tables = {

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}数据准备{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>数据准备</h1>
+    <p>采集与切分都来自 <span class="mono">tasks.yaml</span>：每张卡片就是一条命令，页面上填的参数会原样拼成 argv。也可以直接 <span class="mono">python main.py task run &lt;id&gt;</span>。</p>
+  </div>
+  <div class="actions" style="margin: 0">
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</div>
+
+<section class="card">
+  <h2>上传 PDF <span class="hint" id="upload-target">写入年报原始目录</span></h2>
+  <form id="upload-form">
+    <div class="form-grid">
+      <div class="field">
+        <label for="stock_code">股票代码</label>
+        <input id="stock_code" type="text" maxlength="6" placeholder="6 位代码" required>
+      </div>
+      <div class="field">
+        <label for="file">PDF 文件</label>
+        <input id="file" type="file" accept="application/pdf,.pdf" required>
+      </div>
+      <div class="field">
+        <label class="check"><input id="overwrite" type="checkbox"> 覆盖同名文件</label>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="primary" type="submit" id="upload-submit">上传</button>
+      <span class="muted small" id="upload-hint"></span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>采集与切分 <span class="hint">stage: prepare</span></h2>
+  <div class="task-grid" id="task-grid">
+    <div class="skeleton-row"></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>最近运行 <span class="hint">data/runs/index.jsonl，重启不丢</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>任务</th><th>状态</th><th>耗时</th><th>提交时间</th><th>说明</th></tr>
+      </thead>
+      <tbody id="run-rows">
+        <tr><td colspan="5" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/tasks.js"></script>
+<script src="/static/js/prepare.js"></script>
+{% endblock %}

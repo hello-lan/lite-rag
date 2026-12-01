@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import sys
+import time
 from pathlib import Path
 
 import click
 
+from lite_rag import schema as schema_module
+from lite_rag import store
 from lite_rag.answer import generate_answer
-from lite_rag.config import configure_stdio, load_config
+from lite_rag.config import configure_stdio, load_config, resolve_path
 from lite_rag.ingest import ingest_split_documents, reembed_vectors
 from lite_rag.meta import (
     ENTITIES,
@@ -59,14 +64,7 @@ def _run_query(cfg: dict, text: str, filt: SearchFilter, output: str | None) -> 
         text,
         scope=filt.scope or None,
         doc_type=filt.doc_type or None,
-        stock_name=filt.stock_name or None,
-        stock_code=filt.stock_code or None,
-        year=filt.year or None,
-        period=filt.period or None,
-        section=filt.section or None,
-        entity=filt.entity or None,
-        figure=filt.figure or None,
-        occasion=filt.occasion or None,
+        **{name: value for name, value in filt.criteria.items() if value},
     )
     if output is None:
         output = "both" if cfg["llm"].get("enabled") else "hits"
@@ -120,6 +118,209 @@ def ingest_split(force: bool, check: bool, bm25_only: bool, split_dir: Path | No
     ingest_split_documents(
         cfg, force=force, check=check, bm25_only=bm25_only, split_dir=split_dir
     )
+
+
+@cli.group("schema", help="查看和应用 schema.yaml 的结构变更。")
+def schema_group() -> None:
+    pass
+
+
+@schema_group.command("check", help="只对比结构，不写数据库。")
+def schema_check() -> None:
+    cfg = load_config()
+    db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
+    plan = schema_module.plan_ddl(db_path)
+    for line in plan.describe():
+        click.echo(line)
+
+
+@schema_group.command("apply", help="执行结构变更。删列、改类型需要 --reset。")
+@click.option("--reset", is_flag=True, help="结构不兼容时清空现有 chunk、BM25 与向量后重建")
+def schema_apply(reset: bool) -> None:
+    cfg = load_config()
+    db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
+    plan = schema_module.plan_ddl(db_path)
+    for line in plan.describe():
+        click.echo(line)
+    if not plan:
+        return
+    if plan.destructive and reset:
+        schema_module.reset_databases(cfg)
+    rebuilt = schema_module.apply_ddl(db_path, reset=reset)
+    client = store.open_chroma(cfg)
+    store.ensure_collections(client, cfg)
+    click.echo("结构已应用。" + ("（旧数据已清空，请重新入库）" if rebuilt else ""))
+
+
+@cli.command("init-index", help="按 schema.yaml 建表、建 collection、初始化 BM25。")
+def init_index() -> None:
+    cfg = load_config()
+    db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
+    schema_module.apply_ddl(db_path)
+    conn = store.connect_db(db_path)
+    try:
+        store.rebuild_all_bm25(conn, cfg)
+    finally:
+        conn.close()
+    client = store.open_chroma(cfg)
+    store.ensure_collections(client, cfg)
+    click.echo(f"已按 schema.yaml 初始化 {len(schema_module.scopes())} 个语料：{'、'.join(schema_module.scopes())}")
+
+
+def _parse_pairs(items: tuple[str, ...]) -> dict[str, str]:
+    """把 ``--code=600519`` / ``--stock 600519`` / ``code=600519`` 解析成字典。"""
+    out: dict[str, str] = {}
+    pending: str | None = None
+    for item in items:
+        text = str(item)
+        if pending is not None:
+            out[pending] = text
+            pending = None
+            continue
+        if text.startswith("-"):
+            text = text.lstrip("-")
+            if "=" in text:
+                key, _, value = text.partition("=")
+                out[key] = value
+            else:
+                pending = text
+            continue
+        if "=" in text:
+            key, _, value = text.partition("=")
+            out[key] = value
+            continue
+        raise click.UsageError(f"看不懂的参数：{item}（写成 key=value 或 --key value）")
+    if pending is not None:
+        raise click.UsageError(f"参数 {pending} 缺少值")
+    return out
+
+
+@cli.group("task", help="按 tasks.yaml 列出和运行任务。")
+def task_group() -> None:
+    pass
+
+
+@task_group.command("list", help="列出 tasks.yaml 里的任务。")
+@click.option("--json", "as_json", is_flag=True, help="输出 JSON，方便脚本消费")
+def task_list(as_json: bool) -> None:
+    from lite_rag import tasks as tasks_module
+
+    try:
+        tasks = tasks_module.load_tasks()
+    except tasks_module.TaskError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(
+            json.dumps(
+                [
+                    {
+                        "id": item.id,
+                        "label": item.label,
+                        "stage": item.stage,
+                        "kind": item.kind,
+                        "builtin": item.builtin,
+                        "params": [
+                            {
+                                "name": defined.name,
+                                "label": defined.label,
+                                "type": defined.type,
+                                "required": defined.required,
+                            }
+                            for defined in item.params.values()
+                        ],
+                        "inputs": tasks_module.count_files(item.inputs),
+                        "outputs": tasks_module.count_files(item.outputs),
+                    }
+                    for item in tasks.items.values()
+                ],
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    for task in tasks.items.values():
+        counts = f"{tasks_module.count_files(task.inputs)} → {tasks_module.count_files(task.outputs)}"
+        click.echo(f"{task.id:<16} [{task.stage}] {task.label}  ({task.kind}{'/' + task.builtin if task.builtin else ''})  文件 {counts}")
+        for defined in task.params.values():
+            click.echo("    " + tasks_module.describe_param(defined))
+
+
+@task_group.command(
+    "run",
+    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
+    help="运行一个任务，参数写成 --code=600519 或 --code 600519。",
+)
+@click.argument("task_id")
+@click.argument("params", nargs=-1)
+def task_run(task_id: str, params: tuple[str, ...]) -> None:
+    from lite_rag import tasks as tasks_module
+    from lite_rag.runner import JobManager
+
+    try:
+        task = tasks_module.load_tasks().get(task_id)
+        values = _parse_pairs(params)
+        normalized = tasks_module.normalize_values(task, values)
+    except tasks_module.TaskError as exc:
+        raise click.BadParameter(str(exc)) from exc
+
+    cfg = load_config()
+    manager = JobManager(cfg)
+    if task.kind == "script":
+        click.echo("$ " + " ".join(tasks_module.build_argv(task, normalized)))
+    job = manager.submit_task(task_id, normalized)
+    since = 0
+    show_progress = sys.stdout.isatty()
+    last_progress = -1.0
+    try:
+        while not job.finished:
+            time.sleep(0.1)
+            snapshot = job.snapshot(since=since)
+            since = snapshot["next_seq"] or since
+            for item in snapshot["logs"]:
+                click.echo(item["line"])
+            if show_progress and snapshot["progress"] != last_progress:
+                last_progress = snapshot["progress"]
+                click.echo(f"\r进度 {snapshot['progress'] * 100:5.1f}%", nl=False)
+    except KeyboardInterrupt:
+        job.cancel()
+        click.echo("\n已请求取消，等待进程退出…")
+        for _ in range(100):
+            if job.finished:
+                break
+            time.sleep(0.1)
+    snapshot = job.snapshot(since=since)
+    for item in snapshot["logs"]:
+        click.echo(item["line"])
+    if show_progress:
+        click.echo()
+    click.echo(f"{task.label}：{snapshot['status']}" + (f"（{snapshot['error']}）" if snapshot["error"] else ""))
+    if snapshot["result"] is not None:
+        click.echo(json.dumps(snapshot["result"], ensure_ascii=False, indent=2))
+    if snapshot["status"] != "succeeded":
+        raise SystemExit(1)
+
+
+@cli.command("status", help="打印流水线状态；--json 输出完整结构。")
+@click.option("--json", "as_json", is_flag=True, help="输出 JSON")
+def pipeline_status(as_json: bool) -> None:
+    from lite_rag import status as status_module
+
+    cfg = load_config()
+    try:
+        payload = status_module.status(cfg, use_cache=False)
+    except status_module.WorkflowError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    for stage in payload["stages"]:
+        click.echo(f"[{stage['status']:<4}] {stage['label']}  {stage['metric']}  {stage['detail']}")
+    if payload["todo"]:
+        click.echo("\n待处理：")
+        for item in payload["todo"]:
+            click.echo(f"  - {item['title']}：{item['detail']}")
+    next_step = payload["next_step"]
+    click.echo(f"\n下一步：{next_step['label']} {next_step['href']}  {next_step['reason']}")
 
 
 @cli.command("query-knowledge", help="检索投资通识 chunk，可选调用大模型生成回答。")

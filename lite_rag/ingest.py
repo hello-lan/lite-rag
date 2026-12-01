@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from lite_rag import schema as schema_mod
 from lite_rag.config import log, resolve_path
 from lite_rag.documents import (
     iter_split_files,
@@ -32,7 +33,6 @@ from lite_rag.store import (
     embed_texts,
     ensure_collections,
     get_model,
-    init_meta_db,
     insert_chunks,
     iter_scope_rows,
     list_source_docs,
@@ -49,8 +49,9 @@ from lite_rag.store import (
 def same_chunks(rows: list[sqlite3.Row], texts: list[str], split_cfg: str) -> bool:
     if len(rows) != len(texts):
         return False
+    embed = schema_mod.embed_field(rows[0]["scope"])
     for index, (row, text) in enumerate(zip(rows, texts)):
-        if row["split_config"] != split_cfg or row["chunk_idx"] != index or row["chunk_text"] != text:
+        if row["split_config"] != split_cfg or row["chunk_idx"] != index or row[embed] != text:
             return False
     return True
 
@@ -102,7 +103,7 @@ def _relative(root: Path, path: Path) -> str:
         return path.name
 
 
-def _chroma_client(cfg: dict, *, reset: bool):
+def _chroma_client(cfg: dict, *, reset: bool = False):
     client = open_chroma(cfg)
     if reset:
         reset_collections(client, cfg)
@@ -190,7 +191,8 @@ def upsert_existing(conn, client, rows, cfg: dict, docs: list[DocMeta] | None = 
     meta_docs = [docs[index] if docs is not None else doc_from_row(row) for index, row in enumerate(rows)]
     _require_mapped(cfg, meta_docs, rows[0]["source_name"])
     model = get_model(cfg)
-    texts = [row["chunk_text"] for row in rows]
+    embed = schema_mod.embed_field(rows[0]["scope"])
+    texts = [row[embed] for row in rows]
     vectors = embed_texts(model, texts, cfg)
     model_name = cfg["embedding"]["model_name"]
     ids = [str(row["id"]) for row in rows]
@@ -317,7 +319,7 @@ def store_chunks(
     metas = [chroma_meta(doc_id, item) for item in docs]
     _upsert_groups(client, cfg, ids, vectors, metas, docs)
     head = docs[0]
-    who = head.stock_code or head.stock_name or "-"
+    who = head.values.get("stock_code") or head.values.get("stock_name") or "-"
     log.info("写入 %s：%s 个 chunk [%s/%s %s]", source_name, len(chunk_ids), head.scope, head.doc_type, who)
     return "written"
 
@@ -332,7 +334,7 @@ def check_split_documents(split_dir: Path) -> None:
         except ValueError as exc:
             raise SystemExit(f"{_relative(split_dir, path)}: {exc}") from exc
         doc = docs[0]
-        who = doc.stock_name or doc.title
+        who = doc.values.get("stock_name") or doc.title
         log.info(
             "%s  %s/%s  %s  split %s  chunk %s",
             path.name,
@@ -382,11 +384,15 @@ def ingest_split_documents(
         return
 
     if bm25_only:
-        if db_path.exists() and not schema_is_current(db_path):
+        if not db_path.exists():
             raise SystemExit(
-                "索引结构已更换。请运行 python main.py ingest-split，旧库会在入库时清空并重建。"
+                "还没有索引数据库。先运行 python main.py schema apply 建表，再入库。"
             )
-        init_meta_db(db_path)
+        if not schema_is_current(db_path):
+            raise SystemExit(
+                "索引结构与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
+                "确认后用 python main.py schema apply 应用。"
+            )
         conn = connect_db(db_path)
         try:
             count = rebuild_all_bm25(conn, cfg)
@@ -395,13 +401,14 @@ def ingest_split_documents(
             conn.close()
         return
 
-    reset = init_meta_db(db_path)
-    if reset:
-        log.info("旧索引已删除，这次只写入预切分 JSON：%s", directory)
-        for path in bm25_files:
-            if path.exists():
-                path.unlink()
-    client = _chroma_client(cfg, reset=reset)
+    if not db_path.exists():
+        raise SystemExit("还没有索引数据库。先运行 python main.py schema apply 建表，再入库。")
+    if not schema_is_current(db_path):
+        raise SystemExit(
+            "索引结构与 schema.yaml 不一致。先运行 python main.py schema check 看差异，"
+            "确认后用 python main.py schema apply 应用。"
+        )
+    client = _chroma_client(cfg)
     conn = connect_db(db_path)
     try:
         if not directory.exists():
@@ -457,9 +464,9 @@ def reembed_vectors(cfg: dict, *, force: bool) -> None:
         raise SystemExit(f"没有找到 {db_path}，请先运行 python main.py ingest-split")
     if not schema_is_current(db_path):
         raise SystemExit(
-            "索引结构已更换。请运行 python main.py ingest-split，旧库会在入库时清空并重建。"
+            "索引结构与 schema.yaml 不一致。先运行 python main.py schema check，"
+            "确认后用 python main.py schema apply 应用。"
         )
-    init_meta_db(db_path)
     conn = connect_db(db_path)
     try:
         rows: list = []
@@ -490,7 +497,10 @@ def reembed_vectors(cfg: dict, *, force: bool) -> None:
             return
 
         log.info("开始重算 %s 个 chunk，模型 %s。BM25 索引保持不变。", len(rows), target)
-        vectors = embed_texts(get_model(cfg), [row["chunk_text"] for row in rows], cfg)
+        corpus = []
+        for row in rows:
+            corpus.append(row[schema_mod.embed_field(row["scope"])])
+        vectors = embed_texts(get_model(cfg), corpus, cfg)
         # 按 (scope, id) 区分，避免两表自增 id 撞车。
         by_key = {(row["scope"], int(row["id"])): vector for row, vector in zip(rows, vectors)}
         for doc_type, name in mapping.items():

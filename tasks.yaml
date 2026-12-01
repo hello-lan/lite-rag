@@ -1,0 +1,101 @@
+# 任务配置：一个任务 = 一条命令 + 若干参数 + 产出什么。
+#
+# kind: script  = 执行 command（argv 列表，永不拼 shell）
+#       builtin = 由程序内置实现，见 builtin
+# stage: 页面分组，prepare = 数据准备，index = 索引构建
+# params: 页面表单与 CLI 共用的参数定义
+#   type: text | int | float | bool | codes | enum
+#   flag: 传给命令的参数名，例如 --stock
+#   repeat: true 时每个值追加一次 flag（只对 codes 有效）
+#   nargs: 位置参数，flag 留空时按顺序追加
+# inputs/outputs: 通配路径（相对项目根），用于统计进度，不参与执行
+#
+# 脚本约定见 scripts/task_template.py。
+
+tasks:
+  - id: download_annual
+    stage: prepare
+    label: 年报下载
+    command: [scripts/download_report.py]
+    args: [--type, annual]
+    params:
+      codes:      {label: 股票代码, type: codes, flag: --stock, required: true, help: 逗号或换行分隔}
+      start_year: {label: 起始年份, type: int, flag: --start, min: 1900, max: 2100}
+      end_year:   {label: 结束年份, type: int, flag: --end, min: 1900, max: 2100}
+      category:   {label: 类别, type: enum, flag: --category, values: [年报, 半年报, 季报]}
+      max_results: {label: 每只最多, type: int, flag: --max-results, min: 1, max: 200}
+      delay:      {label: 请求间隔(秒), type: float, flag: --delay, min: 0, max: 30}
+      source:     {label: 数据源, type: enum, flag: --source, values: [cninfo, eastmoney, sina]}
+    outputs: [corpus/01_raw/annual_reports/**/*.pdf]
+
+  - id: download_ir
+    stage: prepare
+    label: 投关记录下载
+    command: [scripts/download_report.py]
+    args: [--type, ir]
+    params:
+      codes:      {label: 股票代码, type: codes, flag: --stock, required: true}
+      start_year: {label: 起始年份, type: int, flag: --start, min: 1900, max: 2100}
+      end_year:   {label: 结束年份, type: int, flag: --end, min: 1900, max: 2100}
+      delay:      {label: 请求间隔(秒), type: float, flag: --delay, min: 0, max: 30}
+      source:     {label: 数据源, type: enum, flag: --source, values: [cninfo, eastmoney, sina]}
+    outputs: [corpus/01_raw/ir_activities/**/*.pdf]
+
+  - id: upload_pdf
+    stage: prepare
+    label: 上传 PDF
+    kind: builtin
+    builtin: upload
+    description: 在页面里直接上传到年报目录，也可以把文件拷到 corpus/01_raw/annual_reports/<代码>/
+    outputs: [corpus/01_raw/annual_reports/**/*.pdf]
+
+  - id: split_annual
+    stage: prepare
+    label: 年报切分
+    command: [scripts/split_annual_reports.py]
+    params:
+      codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
+      dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
+    inputs:  [corpus/01_raw/annual_reports/**/*.pdf]
+    outputs: [corpus/03_splited/annual_reports/**/*.json]
+    requires: [download_annual, upload_pdf]
+
+  - id: split_ir
+    stage: prepare
+    label: 投关记录切分
+    command: [scripts/split_ir_activities.py]
+    params:
+      codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
+      dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
+      llm:           {label: 交给大模型切分, type: bool, flag: --llm}
+    inputs:  [corpus/01_raw/ir_activities/**/*.pdf]
+    outputs: [corpus/03_splited/ir_activities/**/*.json]
+    requires: [download_ir]
+
+  - id: ingest
+    stage: index
+    label: 导入索引
+    kind: builtin
+    builtin: ingest
+    params:
+      mode:  {label: 模式, type: enum, values: [normal, check, bm25_only], default: normal}
+      force: {label: 强制重写, type: bool}
+    inputs:  [corpus/03_splited/**/*.json]
+    outputs: []
+
+  - id: reembed
+    stage: index
+    label: 重算向量
+    kind: builtin
+    builtin: reembed
+    params:
+      force: {label: 模型未变也重写, type: bool}
+    inputs: []
+
+  - id: schema_apply
+    stage: index
+    label: 应用结构
+    kind: builtin
+    builtin: schema_apply
+    params:
+      reset: {label: 结构不兼容时清空重建, type: bool}
