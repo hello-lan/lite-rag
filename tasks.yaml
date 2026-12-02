@@ -5,12 +5,16 @@
 # stage: 页面分组，prepare = 语料准备，index = 向量化入库
 # params: 页面表单与 CLI 共用的参数定义
 #   type: text | int | float | bool | codes | enum
-#   flag: 传给命令的参数名，例如 --stock
+#   flag: 命令行参数名，例如 --stock。bool 只拼 flag 本身（不接值），
+#         其余类型拼成 flag 值；留空时值作为位置参数追加在命令末尾
 #   repeat: true 时每个值追加一次 flag（只对 codes 有效）
 #   nargs: 位置参数，flag 留空时按顺序追加
 # inputs/outputs: 通配路径（相对项目根），用于统计进度，不参与执行
 #
 # 脚本约定见 scripts/task_template.py。
+#
+# 页面新建 / 修改的脚本任务写在 tasks.local.yaml，加载时叠加在本文件之上：
+# 同名 id 覆盖这里（内置任务除外），本文件的注释和格式不会被页面改动。
 
 tasks:
   - id: download_annual

@@ -24,6 +24,7 @@ data/runs/index.jsonl        任务运行记录，Web 与 CLI 共用，重启不
 config.yaml                  模型、召回条数、运行时路径、大模型
 schema.yaml                  知识库定义：每套语料的字段与去向（唯一来源）
 tasks.yaml                   任务：采集 / 切分 / 导入 / 重算，一条任务一条命令
+tasks.local.yaml             管理台新建的脚本任务，加载时叠加在 tasks.yaml 之上
 main.py                      命令行入口：schema、task、status、ingest-split、query-*、reembed、serve
 app/                         服务：查询接口、任务接口、库内检视、管理页面
   api/                       query、pipeline、data、pages 四组路由
@@ -137,6 +138,19 @@ python main.py status --json
 ```
 
 参数的写法是 `--key=value` 或 `--key value`；不认识的参数、超出范围的值会直接报错，不会拼出意外的命令。
+
+### 页面配置任务（`tasks.local.yaml`）
+
+管理台可以在页面上新建、修改、删除**脚本任务**，写入项目根目录的 `tasks.local.yaml`，不需要再手改 `tasks.yaml`：
+
+- 加载时先读 `tasks.yaml`，再叠加 `tasks.local.yaml`；同名 id 的脚本任务会被本地版本覆盖，`ingest`、`reembed`、`schema_apply`、`upload` 等内置任务不能覆盖。
+- 保存前会走和 `tasks.yaml` 同一套校验：`command` 只能指向 `scripts/`、`tools/` 下的文件，参数类型、范围、必填项照常检查，写文件用临时文件 + `os.replace`，不会留下半截配置。
+- 页面上「扫描参数并预填」用 AST 静态解析脚本里的 `add_argument`，把 `type`、`choices`、`action="store_true"`、`required`、`default`、`help` 映射成参数定义。它不会执行脚本，循环或变量拼出来的参数读不到，会提示手动补充。
+- 参数仍以手动声明为准：扫描只填空缺项，不覆盖已填内容。保存后 `tasks.yaml` 的注释和格式完全不动；删掉最后一条本地任务时 `tasks.local.yaml` 会一并移除。
+- 参数行按类型收拢字段：只有「枚举」才有枚举值，只有「整数/小数」才有 min/max，只有「代码列表」才有「重复传参」，「开关」不接取值。保存时也只写与类型相关的键，不会留下 `min: null` 这类无用配置。
+- 「类型」和「命令行参数（flag）」是两件事：类型决定值怎么带，flag 决定命令里那个开关叫什么。每一行下面都会实时显示拼接结果，例如 `--stock 600519,000001`、勾选重复后 `--code 600519 --code 000001`、开关类型只拼 `--dump-segments`。
+
+页面写入的是脚本任务的声明，不改变执行链路：Web 点「运行」和 `python main.py task run <id>` 仍然走同一条 argv。想把任务配置只留在本机，把 `tasks.local.yaml` 加进 `.gitignore` 即可。
 
 ## 采集
 
@@ -282,7 +296,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 |------|------|------|
 | 概览 | `/` | 流水线驾驶舱：知识库定义 / 语料准备 / 向量化入库 / 检索验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「知识库明细」里 |
 | 知识库定义 | `/knowledge-base` | 概览三套语料、字段用途与可筛选能力；展示配置与数据库的结构差异，改完文件点「重新检查」即可，不用重启；「同步到数据库」与「重建知识库」分别对应 `schema apply` 和 `--reset` |
-| 语料准备 | `/corpus-prepare` | `tasks.yaml` 里 `stage: prepare` 的任务卡片（年报下载、投关记录下载、切分），外加内置 PDF 上传；参数表单按 `tasks.yaml` 生成 |
+| 语料准备 | `/corpus-prepare` | 本阶段概览与语料资产（PDF → JSON 是否就绪 / 过期）、`stage: prepare` 的任务卡片（含内置的上传 PDF），以及页面上新建 / 编辑任务 |
 | 向量化入库 | `/index-build` | `stage: index` 的任务（导入并向量化、重算向量），当前 sqlite / BM25 状态和最近运行 |
 | 库内检视 | `/store-inspect` | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
 | RAG 问答 | `/rag-qa` | 选语料和筛选条件提问，调用对应的 `/query` 接口；筛选控件由 `/api/schema` 生成 |
@@ -302,6 +316,8 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 - `GET /api/pipeline/status`（`?refresh=1` 跳过 4 秒缓存）
 - `POST /financial_report/query`、`POST /investor_materials/query`、`POST /knowledge/query`（RAG 问答页使用）
 - `GET /api/tasks`、`POST /api/tasks/{task_id}`（body 为 `{"values": {...}}`）
+- `POST /api/tasks`、`PUT /api/tasks/{task_id}`、`DELETE /api/tasks/{task_id}`（页面配置 `tasks.local.yaml` 里的脚本任务）
+- `GET /api/scripts`、`POST /api/scripts/inspect`（列出脚本、静态扫描 argparse 参数，不执行脚本）
 - `GET /api/schema`（字段元数据、表 / collection / BM25 推导结果、DDL 差异；每次都重新比对 `schema.yaml`，`models_stale` 表示查询接口模型还是启动时的版本）
 - `POST /api/upload`
 - `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`

@@ -55,12 +55,103 @@
       </div>`;
   }
 
-  RAG.taskCard = function (task, options) {
-    const opts = options || {};
+  /** 内置「上传」任务的卡片：表单字段与参数卡片不同，但外观、位置都和其他任务一致。 */
+  function uploadCard(task, opts) {
     const card = document.createElement("article");
     card.className = "task-card";
     card.setAttribute("data-task-id", task.id);
-    const params = (task.params || []).map((param) => renderField(task, param)).join("");
+    const uid = task.id;
+    card.innerHTML = `
+      <div class="task-head">
+        <div>
+          <h3>${RAG.escape(task.label)}</h3>
+          <div class="muted small"><code>内置上传</code></div>
+        </div>
+        <div class="task-tags">
+          <span class="badge">内置</span>
+        </div>
+      </div>
+      ${task.description ? `<p class="muted small task-desc">${RAG.escape(task.description)}</p>` : ""}
+      <details class="task-details" data-upload-form>
+        <summary>上传表单</summary>
+        <div class="form-grid">
+          <div class="field">
+            <label for="${uid}-stock">股票代码 <span class="req">*</span></label>
+            <input id="${uid}-stock" type="text" maxlength="6" placeholder="6 位代码" data-upload="stock">
+          </div>
+          <div class="field">
+            <label for="${uid}-file">PDF 文件 <span class="req">*</span></label>
+            <input id="${uid}-file" type="file" accept="application/pdf,.pdf" data-upload="file">
+          </div>
+          <div class="field">
+            <label class="check"><input type="checkbox" data-upload="overwrite"> 覆盖同名文件</label>
+          </div>
+        </div>
+      </details>
+      <div class="task-actions">
+        <button class="primary" type="button" data-upload-run>上传</button>
+        <span class="muted small" data-hint>已上传 ${RAG.fmtNum(task.outputs_count || 0)} 份 PDF</span>
+      </div>`;
+
+    const details = card.querySelector("[data-upload-form]");
+    const stock = card.querySelector('[data-upload="stock"]');
+    const fileInput = card.querySelector('[data-upload="file"]');
+    const overwrite = card.querySelector('[data-upload="overwrite"]');
+    const hint = card.querySelector("[data-hint]");
+    const button = card.querySelector("[data-upload-run]");
+
+    button.addEventListener("click", async () => {
+      const code = stock.value.trim();
+      const file = fileInput.files[0];
+      if (!code || !file) {
+        details.open = true;
+        (code ? fileInput : stock).focus();
+        hint.textContent = "股票代码和 PDF 都要填";
+        hint.className = "muted small err-text";
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "上传中…";
+      hint.className = "muted small";
+      hint.textContent = "上传 0%";
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("stock_code", code);
+        form.append("overwrite", overwrite.checked ? "true" : "false");
+        const result = await RAG.postForm("/api/upload", form, (ratio) => {
+          hint.textContent = `上传 ${Math.round(ratio * 100)}%`;
+        });
+        hint.textContent = `${result.filename} · ${RAG.fmtSize(result.size)} → ${result.path}`;
+        RAG.toast(
+          result.overwritten
+            ? `已覆盖 ${result.filename}`
+            : `${result.filename} → ${result.path}`,
+          "info"
+        );
+        fileInput.value = "";
+        if (opts.onDone) opts.onDone();
+      } catch (err) {
+        hint.textContent = err.message;
+        hint.className = "muted small err-text";
+        RAG.toast(err.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "上传";
+      }
+    });
+
+    return card;
+  }
+
+  RAG.taskCard = function (task, options) {
+    const opts = options || {};
+    if (task.builtin === "upload") return uploadCard(task, opts);
+    const card = document.createElement("article");
+    card.className = "task-card";
+    card.setAttribute("data-task-id", task.id);
+    const params = task.params || [];
+    const formItems = params.map((param) => renderField(task, param)).join("");
     const counts = `输入 ${RAG.fmtNum(task.inputs_count || 0)} · 产出 ${RAG.fmtNum(
       task.outputs_count || 0
     )}`;
@@ -68,22 +159,44 @@
       task.kind === "script" && task.command && task.command.length
         ? `<code>${RAG.escape(task.command.join(" "))}</code>`
         : `<code>${RAG.escape(task.builtin || task.kind)}</code>`;
+    const source =
+      task.source === "local"
+        ? `<span class="badge source-badge">${task.overridden ? "本地覆盖" : "本地"}</span>`
+        : "";
+    const edit =
+      task.editable && opts.onEdit
+        ? '<button type="button" data-edit>编辑</button>'
+        : "";
+    const body = params.length
+      ? `<details class="task-details">
+          <summary>参数 <span class="muted small">${params.length} 项</span></summary>
+          <div class="form-grid">${formItems}</div>
+        </details>`
+      : '<div class="muted small">没有参数</div>';
     card.innerHTML = `
       <div class="task-head">
         <div>
           <h3>${RAG.escape(task.label)}</h3>
           <div class="muted small">${command}</div>
         </div>
-        <span class="badge">${RAG.escape(TYPE_LABEL[task.kind] || task.kind)}</span>
+        <div class="task-tags">
+          <span class="badge">${RAG.escape(TYPE_LABEL[task.kind] || task.kind)}</span>
+          ${source}
+        </div>
       </div>
-      ${task.description ? `<p class="muted small">${RAG.escape(task.description)}</p>` : ""}
-      <div class="form-grid">${params || '<div class="muted small">没有参数</div>'}</div>
-      <div class="actions" style="margin: 0">
+      ${task.description ? `<p class="muted small task-desc">${RAG.escape(task.description)}</p>` : ""}
+      ${body}
+      <div class="task-actions">
         <button class="primary" type="button" data-run>运行</button>
+        ${edit}
         <span class="muted small" data-hint>${counts}</span>
       </div>`;
     const hint = card.querySelector("[data-hint]");
     const button = card.querySelector("[data-run]");
+    const editButton = card.querySelector("[data-edit]");
+    if (editButton) {
+      editButton.addEventListener("click", () => opts.onEdit(task));
+    }
     button.addEventListener("click", async () => {
       const values = RAG.taskValues(card);
       button.disabled = true;

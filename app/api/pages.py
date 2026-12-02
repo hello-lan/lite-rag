@@ -12,7 +12,28 @@ from fastapi.templating import Jinja2Templates
 from lite_rag import schema as schema_mod
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+def asset_url(path: str) -> str:
+    """给 /static 资源拼上修改时间，改完文件刷新即生效，避免浏览器用旧缓存。
+
+    CSS/JS 没有内容哈希时，浏览器可能按启发式缓存复用旧文件；这类"页面是新的、
+    脚本是旧的"组合最容易表现为按钮点了没反应。
+    """
+    prefix = "/static/"
+    if not path.startswith(prefix):
+        return path
+    target = STATIC_DIR / path[len(prefix) :]
+    try:
+        stamp = int(target.stat().st_mtime)
+    except OSError:
+        return path
+    return f"{path}?v={stamp}"
+
+
+templates.env.globals["asset"] = asset_url
 
 # 一个页面一条记录：key 就是 templates 下的文件名（去掉 .html），路由路径、导航文案和
 # 模板名都从这里取。概览占根路径，其余页面的路径与模板同名。

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -107,7 +109,8 @@ class ProjectTasksTests(unittest.TestCase):
     """仓库里的 tasks.yaml 本身要能读、能拼出可执行命令。"""
 
     def setUp(self) -> None:
-        self.tasks = tasks_mod.load_tasks()
+        # 显式只读 tasks.yaml，避免开发者本地的 tasks.local.yaml 影响断言。
+        self.tasks = tasks_mod.load_tasks(path=tasks_mod.DEFAULT_TASKS_PATH)
 
     def test_expected_tasks_exist(self) -> None:
         self.assertEqual(
@@ -147,6 +150,149 @@ class ProjectTasksTests(unittest.TestCase):
                 ),
                 1,
             )
+
+
+class LocalTasksTests(unittest.TestCase):
+    """tasks.local.yaml：页面写入的任务叠加在 tasks.yaml 之上。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.local = Path(self._tmp.name) / "tasks.local.yaml"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def raw(self, **overrides):
+        data = {
+            "id": "demo",
+            "stage": "prepare",
+            "label": "演示",
+            "command": ["scripts/split_annual_reports.py"],
+            "params": {"code": {"label": "代码", "type": "codes", "flag": "--code", "repeat": True}},
+            "inputs": [],
+            "outputs": [],
+        }
+        data.update(overrides)
+        return data
+
+    def test_save_adds_local_task_and_builds_argv(self) -> None:
+        saved = tasks_mod.save_local_task(self.raw(), local_path=self.local)
+        self.assertEqual(saved.source, "local")
+        self.assertEqual(saved.kind, "script")
+
+        merged = tasks_mod.load_tasks(local_path=self.local)
+        self.assertIn("demo", merged.ids)
+        self.assertEqual(merged.get("demo").source, "local")
+        argv = tasks_mod.build_argv(merged.get("demo"), {"code": "600519,000001"})
+        self.assertEqual(argv[-4:], ["--code", "600519", "--code", "000001"])
+
+    def test_local_file_is_written_atomically(self) -> None:
+        tasks_mod.save_local_task(self.raw(), local_path=self.local)
+        self.assertTrue(self.local.is_file())
+        self.assertFalse(self.local.with_name(self.local.name + ".tmp").exists())
+        self.assertIn("demo", self.local.read_text(encoding="utf-8"))
+
+    def test_local_can_override_script_task(self) -> None:
+        tasks_mod.save_local_task(self.raw(id="split_annual"), local_path=self.local)
+        merged = tasks_mod.load_tasks(local_path=self.local)
+        self.assertEqual(merged.get("split_annual").source, "local")
+
+        tasks_mod.delete_local_task("split_annual", local_path=self.local)
+        merged = tasks_mod.load_tasks(local_path=self.local)
+        self.assertEqual(merged.get("split_annual").source, "config")
+
+    def test_builtin_cannot_be_overridden(self) -> None:
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.save_local_task(self.raw(id="ingest"), local_path=self.local)
+
+    def test_missing_script_is_rejected(self) -> None:
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.save_local_task(self.raw(command=["scripts/nope.py"]), local_path=self.local)
+        self.assertFalse(self.local.is_file())
+
+    def test_unknown_key_is_rejected(self) -> None:
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.save_local_task(self.raw(evil="rm"), local_path=self.local)
+
+    def test_delete_unknown_local_task_is_rejected(self) -> None:
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.delete_local_task("demo", local_path=self.local)
+
+    def test_delete_that_breaks_requires_is_rejected(self) -> None:
+        tasks_mod.save_local_task(self.raw(id="demo_a"), local_path=self.local)
+        tasks_mod.save_local_task(
+            self.raw(id="demo_b", requires=["demo_a"]), local_path=self.local
+        )
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.delete_local_task("demo_a", local_path=self.local)
+        self.assertIn("demo_a", tasks_mod.load_tasks(local_path=self.local).ids)
+
+    def test_delete_last_local_task_removes_file(self) -> None:
+        tasks_mod.save_local_task(self.raw(), local_path=self.local)
+        self.assertTrue(self.local.is_file())
+        tasks_mod.delete_local_task("demo", local_path=self.local)
+        self.assertFalse(self.local.is_file())
+
+    def test_explicit_path_skips_local_layer(self) -> None:
+        tasks_mod.save_local_task(self.raw(), local_path=self.local)
+        base = tasks_mod.load_tasks(path=tasks_mod.DEFAULT_TASKS_PATH)
+        self.assertNotIn("demo", base.ids)
+
+
+class ScriptScanTests(unittest.TestCase):
+    """argparse 静态扫描：只读 AST，不执行脚本。"""
+
+    def scan(self, source: str):
+        params: dict[str, dict] = {}
+        warnings: list[str] = []
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument":
+                tasks_mod._collect_call(node, params, warnings)
+        return params, warnings
+
+    def test_common_argparse_shapes(self) -> None:
+        params, warnings = self.scan(
+            """
+parser.add_argument("--stock", required=True, help="股票代码")
+parser.add_argument("--start", type=int)
+parser.add_argument("--delay", type=float)
+parser.add_argument("--dump", action="store_true")
+parser.add_argument("--mode", choices=["a", "b"])
+parser.add_argument("-c", "--code", action="append")
+parser.add_argument("pdfs", nargs="*")
+"""
+        )
+        self.assertEqual(params["stock"]["flag"], "--stock")
+        self.assertTrue(params["stock"]["required"])
+        self.assertEqual(params["stock"]["help"], "股票代码")
+        self.assertEqual(params["start"]["type"], "int")
+        self.assertEqual(params["delay"]["type"], "float")
+        self.assertEqual(params["dump"]["type"], "bool")
+        self.assertEqual(params["mode"]["type"], "enum")
+        self.assertEqual(params["mode"]["values"], ["a", "b"])
+        self.assertEqual(params["code"]["type"], "codes")
+        self.assertTrue(params["code"]["repeat"])
+        self.assertEqual(params["pdfs"]["flag"], "")
+        self.assertTrue(any("nargs" in item for item in warnings))
+
+    def test_help_flag_is_skipped(self) -> None:
+        params, _ = self.scan('parser.add_argument("-h", "--help", help="帮助")')
+        self.assertEqual(params, {})
+
+    def test_dest_overrides_name(self) -> None:
+        params, _ = self.scan('parser.add_argument("--type", dest="report_type")')
+        self.assertIn("report_type", params)
+
+    def test_project_script_and_guards(self) -> None:
+        result = tasks_mod.inspect_script("scripts/split_annual_reports.py")
+        names = {item["name"] for item in result["params"]}
+        self.assertIn("code", names)
+        self.assertTrue(any(item["path"].endswith("split_annual_reports.py") for item in tasks_mod.list_scripts()))
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.inspect_script("../main.py")
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.inspect_script("scripts/nope.py")
 
 
 if __name__ == "__main__":

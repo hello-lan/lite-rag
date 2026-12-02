@@ -9,6 +9,7 @@
   </div>
   <div class="actions" style="margin: 0">
     <a class="button-link" href="/knowledge-base">查看知识库定义</a>
+    <button class="primary" id="new-task" type="button" data-stage="index">新建任务</button>
     <button id="refresh" type="button">刷新</button>
   </div>
 </div>
@@ -51,6 +52,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="/static/js/tasks.js"></script>
-<script src="/static/js/index-build.js"></script>
+<script src="{{ static_url('/static/js/tasks.js') }}"></script>
+<script src="{{ static_url('/static/js/task-config.js') }}"></script>
+<script src="{{ static_url('/static/js/index-build.js') }}"></script>
 {% endblock %}

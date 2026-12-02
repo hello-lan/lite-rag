@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import queue
@@ -29,6 +30,8 @@ import yaml
 from lite_rag.config import ROOT, log, resolve_path
 
 DEFAULT_TASKS_PATH = "tasks.yaml"
+# 页面写入的任务放这里，加载时叠加在 tasks.yaml 之上；内置任务不会被覆盖。
+LOCAL_TASKS_PATH = "tasks.local.yaml"
 PARAM_TYPES = ("text", "int", "float", "bool", "codes", "enum")
 TASK_KINDS = ("script", "builtin")
 SCRIPT_ROOTS = ("scripts", "tools")
@@ -36,6 +39,9 @@ BUILTINS = ("upload", "ingest", "reembed", "schema_apply")
 
 PROGRESS_PREFIX = "@@PROGRESS"
 RESULT_PREFIX = "@@RESULT"
+
+# 保存本地任务时串行化，避免并发写坏 tasks.local.yaml。
+_WRITE_LOCK = threading.Lock()
 
 
 class TaskError(ValueError):
@@ -76,6 +82,7 @@ class TaskDef:
     builtin: str = ""
     target: str = ""
     description: str = ""
+    source: str = "config"
 
 
 @dataclass(frozen=True)
@@ -147,7 +154,7 @@ def _parse_param(task_id: str, name: str, raw: Any) -> ParamDef:
     )
 
 
-def _parse_task(raw: Any, index: int) -> TaskDef:
+def _parse_task(raw: Any, index: int, *, source: str = "config") -> TaskDef:
     if not isinstance(raw, dict):
         raise TaskError(f"第 {index + 1} 个任务需要是映射")
     task_id = str(raw.get("id") or "").strip()
@@ -189,15 +196,16 @@ def _parse_task(raw: Any, index: int) -> TaskDef:
         builtin=str(raw.get("builtin") or ""),
         target=str(raw.get("target") or ""),
         description=str(raw.get("description") or ""),
+        source=source,
     )
 
 
-def parse_tasks(data: Any, *, path: Path | None = None) -> Tasks:
+def parse_tasks(data: Any, *, path: Path | None = None, source: str = "config") -> Tasks:
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list) or not data["tasks"]:
         raise TaskError("tasks.yaml 需要是 tasks: [ ... ] 的列表")
     items: dict[str, TaskDef] = {}
     for index, raw in enumerate(data["tasks"]):
-        task = _parse_task(raw, index)
+        task = _parse_task(raw, index, source=source)
         if task.id in items:
             raise TaskError(f"任务 id 重复: {task.id}")
         items[task.id] = task
@@ -208,25 +216,368 @@ def parse_tasks(data: Any, *, path: Path | None = None) -> Tasks:
     return Tasks(path=path or (ROOT / DEFAULT_TASKS_PATH), items=items)
 
 
-def load_tasks(path: Path | str | None = None, *, refresh: bool = False) -> Tasks:
+def _local_path(local_path: Path | str | None = None) -> Path:
+    if local_path is None:
+        return ROOT / LOCAL_TASKS_PATH
+    candidate = Path(local_path)
+    return candidate if candidate.is_absolute() else ROOT / candidate
+
+
+def local_tasks_path() -> Path:
+    return _local_path()
+
+
+def _read_local_entries(target: Path) -> dict[str, Any]:
+    """读取 tasks.local.yaml 的原始条目；文件不存在时为空。保持插入顺序。"""
+    if not target.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(target.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise TaskError(f"{target.name} 不是合法 YAML: {exc}") from exc
+    if data in (None, ""):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+        raise TaskError(f"{target.name} 需要是 tasks: [ ... ] 的列表")
+    entries: dict[str, Any] = {}
+    for raw in data["tasks"]:
+        if not isinstance(raw, dict) or not str(raw.get("id") or "").strip():
+            raise TaskError(f"{target.name} 里有任务缺少 id")
+        entries[str(raw["id"]).strip()] = raw
+    return entries
+
+
+def _write_local(entries: dict[str, Any], target: Path) -> None:
+    """原子写入本地任务文件：先写临时文件，再 os.replace。
+
+    没有本地任务时直接删掉文件，避免留一个只有 tasks: [] 的空壳。
+    """
+    if not entries:
+        target.unlink(missing_ok=True)
+        target.with_name(target.name + ".tmp").unlink(missing_ok=True)
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"tasks": list(entries.values())}
+    text = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False, default_flow_style=False)
+    temp = target.with_name(target.name + ".tmp")
+    temp.write_text(text, encoding="utf-8")
+    os.replace(temp, target)
+
+
+def _merge(base: Tasks, local: Tasks) -> Tasks:
+    """本地任务叠加在基础配置之上。内置任务不可被覆盖。"""
+    items = dict(base.items)
+    for task_id, task in local.items.items():
+        existing = items.get(task_id)
+        if existing is not None and existing.kind == "builtin":
+            raise TaskError(f"{task_id} 是内置任务，不能用本地任务覆盖")
+        items[task_id] = task
+    for task in items.values():
+        for required in task.requires:
+            if required not in items:
+                raise TaskError(f"{task.id}.requires 指向不存在的任务: {required}")
+    return Tasks(path=base.path, items=items)
+
+
+def load_tasks(
+    path: Path | str | None = None,
+    *,
+    refresh: bool = False,
+    local_path: Path | str | None = None,
+) -> Tasks:
+    """加载任务配置。
+
+    - 不传 path：读 tasks.yaml，并叠加 tasks.local.yaml（页面写入的任务）。
+    - 传 path：只读指定的基础文件，不合并本地层，方便测试与一次性检查。
+    """
     global _CACHE
-    if _CACHE is not None and not refresh and path is None:
+    use_cache = path is None and local_path is None
+    if use_cache and _CACHE is not None and not refresh:
         return _CACHE
+
     target = _resolve(path)
     if not target.is_file():
         raise TaskError(f"找不到任务配置: {target}")
     try:
         data = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise TaskError(f"tasks.yaml 不是合法 YAML: {exc}") from exc
+        raise TaskError(f"{target.name} 不是合法 YAML: {exc}") from exc
     tasks = parse_tasks(data, path=target)
+
     if path is None:
+        local_target = _local_path(local_path)
+        if local_target.is_file():
+            entries = _read_local_entries(local_target)
+            if entries:
+                local_tasks = parse_tasks(
+                    {"tasks": list(entries.values())}, path=local_target, source="local"
+                )
+                tasks = _merge(tasks, local_tasks)
+
+    if use_cache:
         _CACHE = tasks
     return tasks
 
 
 def reload_tasks() -> Tasks:
     return load_tasks(refresh=True)
+
+
+# ------------------------------------------------------------ 本地任务（页面写入）
+
+
+def _check_script(task: TaskDef) -> None:
+    if task.kind != "script" or not task.command:
+        raise TaskError(f"{task.id} 必须是脚本任务")
+    head = task.command[0].replace("\\", "/")
+    if not (ROOT / head).is_file():
+        raise TaskError(f"找不到脚本: {head}")
+
+
+_WRITE_KEYS = {
+    "id",
+    "stage",
+    "label",
+    "kind",
+    "command",
+    "args",
+    "params",
+    "inputs",
+    "outputs",
+    "requires",
+    "description",
+    "target",
+}
+
+
+def save_local_task(
+    raw: dict[str, Any],
+    *,
+    original_id: str | None = None,
+    local_path: Path | str | None = None,
+) -> TaskDef:
+    """新增或更新一条本地脚本任务；返回合并后的任务定义。"""
+    if not isinstance(raw, dict):
+        raise TaskError("任务需要是映射")
+    unknown = sorted(set(raw) - _WRITE_KEYS)
+    if unknown:
+        raise TaskError(f"任务里有不认识的键：{'、'.join(unknown)}")
+    if raw.get("kind") not in (None, "", "script"):
+        raise TaskError("页面只能配置 script 任务，内置任务请直接改 tasks.yaml")
+    candidate = dict(raw)
+    candidate["kind"] = "script"
+    task = _parse_task(candidate, 0, source="local")
+    _check_script(task)
+
+    target = _local_path(local_path)
+    with _WRITE_LOCK:
+        entries = _read_local_entries(target)
+        base = load_tasks(path=DEFAULT_TASKS_PATH)
+        existing = base.items.get(task.id)
+        if existing is not None and existing.kind == "builtin":
+            raise TaskError(f"{task.id} 是内置任务，不能用本地任务覆盖")
+        if original_id and original_id != task.id:
+            entries.pop(original_id, None)
+        entries[task.id] = candidate
+        local_tasks = parse_tasks(
+            {"tasks": list(entries.values())}, path=target, source="local"
+        )
+        merged = _merge(base, local_tasks)
+        _write_local(entries, target)
+    if local_path is None:
+        reload_tasks()
+    return merged.get(task.id)
+
+
+def delete_local_task(task_id: str, *, local_path: Path | str | None = None) -> None:
+    target = _local_path(local_path)
+    with _WRITE_LOCK:
+        entries = _read_local_entries(target)
+        if task_id not in entries:
+            raise TaskError(f"{task_id} 不是本地任务，不能从页面删除")
+        entries.pop(task_id)
+        if entries:
+            # 删除后仍然要能通过合并校验，避免留下 requires 指向空任务的配置。
+            local_tasks = parse_tasks(
+                {"tasks": list(entries.values())}, path=target, source="local"
+            )
+            _merge(load_tasks(path=DEFAULT_TASKS_PATH), local_tasks)
+        _write_local(entries, target)
+    if local_path is None:
+        reload_tasks()
+
+
+# ------------------------------------------------------------ 脚本发现与参数扫描
+
+
+def _doc_first_line(path: Path) -> str:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, SyntaxError):
+        return ""
+    doc = ast.get_docstring(tree) or ""
+    return doc.strip().splitlines()[0].strip() if doc.strip() else ""
+
+
+def list_scripts() -> list[dict[str, str]]:
+    """列出 scripts/ 与 tools/ 下可被任务引用的脚本。"""
+    found: list[dict[str, str]] = []
+    for root_name in SCRIPT_ROOTS:
+        base = ROOT / root_name
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            if path.name == "__init__.py" or "__pycache__" in path.parts:
+                continue
+            found.append(
+                {
+                    "path": path.relative_to(ROOT).as_posix(),
+                    "name": path.stem,
+                    "doc": _doc_first_line(path),
+                }
+            )
+    return found
+
+
+def _script_path(rel_path: str) -> Path:
+    text = str(rel_path or "").replace("\\", "/").strip()
+    if not text or ".." in text.split("/"):
+        raise TaskError(f"脚本路径不合法: {rel_path}")
+    if not any(text.startswith(root + "/") for root in SCRIPT_ROOTS):
+        raise TaskError(f"脚本只能在 {'、'.join(SCRIPT_ROOTS)}/ 下")
+    path = ROOT / text
+    if not path.is_file():
+        raise TaskError(f"找不到脚本: {text}")
+    return path
+
+
+def _constant(node: ast.AST | None) -> Any:
+    if node is None:
+        return _MISSING
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, SyntaxError):
+        return _MISSING
+
+
+_MISSING = object()
+
+
+def _arg_type(node: ast.AST | None) -> str:
+    if isinstance(node, ast.Name):
+        if node.id == "int":
+            return "int"
+        if node.id == "float":
+            return "float"
+    return "text"
+
+
+def _collect_call(
+    call: ast.Call,
+    params: dict[str, dict[str, Any]],
+    warnings: list[str],
+) -> None:
+    flags: list[str] = []
+    for arg in call.args:
+        value = _constant(arg)
+        if isinstance(value, str) and value.startswith("-"):
+            flags.append(value)
+    if any(flag in ("-h", "--help") for flag in flags):
+        return
+
+    kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+    flag = ""
+    long_flags = [item for item in flags if item.startswith("--")]
+    if long_flags:
+        flag = long_flags[-1]
+    elif flags:
+        flag = flags[-1]
+
+    dest = _constant(kwargs.get("dest")) if "dest" in kwargs else _MISSING
+    if isinstance(dest, str) and dest:
+        name = dest
+    elif flag:
+        name = flag.lstrip("-").replace("-", "_")
+    else:
+        positional = _constant(call.args[0]) if call.args else _MISSING
+        if not isinstance(positional, str) or not positional:
+            warnings.append("有一个位置参数读不出名字，已跳过")
+            return
+        name = positional.replace("-", "_")
+
+    entry: dict[str, Any] = {"name": name, "label": name, "type": "text", "flag": flag}
+
+    action = _constant(kwargs.get("action"))
+    if action == "store_true":
+        entry["type"] = "bool"
+        if not flag:
+            warnings.append(f"{name} 是 store_true 但没有开关名，页面无法表达")
+    elif action == "append":
+        entry["type"] = "codes"
+        entry["repeat"] = True
+
+    if "type" in kwargs:
+        # store_true / append 已经决定了类型，不再被 type=str 覆盖。
+        if entry["type"] == "text":
+            entry["type"] = _arg_type(kwargs["type"])
+
+    choices = _constant(kwargs.get("choices"))
+    if isinstance(choices, (list, tuple)) and choices:
+        entry["type"] = "enum"
+        entry["values"] = [str(item) for item in choices]
+
+    required = _constant(kwargs.get("required"))
+    if required is True:
+        entry["required"] = True
+
+    default = _constant(kwargs.get("default"))
+    if (
+        default is not _MISSING
+        and default is not None
+        and entry["type"] not in ("bool", "codes")
+        and not isinstance(default, (list, tuple, dict))
+    ):
+        entry["default"] = default
+
+    help_text = _constant(kwargs.get("help"))
+    if isinstance(help_text, str) and help_text:
+        entry["help"] = help_text
+
+    if "nargs" in kwargs and entry["type"] == "text":
+        warnings.append(f"{name} 有 nargs，参数类型请手动确认")
+
+    if name in params:
+        warnings.append(f"{name} 重复定义，保留第一次出现的结果")
+        return
+    params[name] = entry
+
+
+def inspect_script(rel_path: str) -> dict[str, Any]:
+    """静态解析脚本的 argparse 参数，供页面预填；不执行脚本。"""
+    path = _script_path(rel_path)
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise TaskError(f"读取脚本失败: {rel_path}: {exc}") from exc
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError as exc:
+        raise TaskError(f"脚本有语法错误，无法扫描: {rel_path}: {exc}") from exc
+
+    params: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "add_argument":
+                _collect_call(node, params, warnings)
+
+    return {
+        "script": str(rel_path).replace("\\", "/"),
+        "doc": _doc_first_line(path),
+        "params": list(params.values()),
+        "warnings": warnings,
+    }
 
 
 # ------------------------------------------------------------------ 参数

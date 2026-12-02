@@ -3,6 +3,7 @@
   "use strict";
 
   const el = (id) => document.getElementById(id);
+  let indexTasks = null;
 
   function renderIndex(stats, pipeline) {
     const tbody = el("index-rows");
@@ -39,10 +40,31 @@
     } 份 · 待入库 ${counts.pending_docs || 0} 份 · 模型 ${model}`;
   }
 
+  function openConfig(task) {
+    if (typeof RAG.openTaskConfig !== "function") {
+      RAG.toast("页面脚本没加载完整，请按 Ctrl+F5 强制刷新", "error");
+      return;
+    }
+    const data = indexTasks || { tasks: [], stages: ["prepare", "index"] };
+    RAG.openTaskConfig(task, {
+      stage: "index",
+      stages: data.stages || ["prepare", "index"],
+      tasks: data.tasks || [],
+      onSaved: () => refresh(),
+    });
+  }
+
   async function loadTasks() {
     const data = await RAG.get("/api/tasks");
-    const items = data.tasks.filter((task) => ["ingest", "reembed"].includes(task.builtin));
-    RAG.renderTasks(el("task-grid"), items, "", { onDone: refresh });
+    const items = data.tasks.filter(
+      (task) =>
+        task.stage === "index" && task.builtin !== "schema_apply" && task.builtin !== "upload"
+    );
+    indexTasks = data;
+    RAG.renderTasks(el("task-grid"), items, "", {
+      onDone: refresh,
+      onEdit: (task) => openConfig(task),
+    });
   }
 
   async function refresh() {
@@ -64,6 +86,9 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     el("refresh").addEventListener("click", refresh);
+    const newTask = el("new-task");
+    newTask.dataset.bound = "1";
+    newTask.addEventListener("click", () => openConfig(null));
     refresh();
   });
 })();

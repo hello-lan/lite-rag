@@ -44,6 +44,18 @@
     });
   };
 
+  RAG.put = function (path, body) {
+    return request(path, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+  };
+
+  RAG.del = function (path) {
+    return request(path, { method: "DELETE" });
+  };
+
   RAG.postForm = function (path, formData, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
