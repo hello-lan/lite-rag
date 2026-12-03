@@ -5,8 +5,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from app.services import explorer
+from lite_rag import schema as schema_mod
 from lite_rag.meta import doc_meta_from_fields
 from lite_rag.store import connect_db, init_meta_db, insert_chunks
 
@@ -85,8 +87,39 @@ class ExplorerTests(unittest.TestCase):
         self.assertEqual(stats["total"], 3)
         self.assertEqual(stats["scopes"]["financial_report"]["chunks"], 2)
         self.assertEqual(stats["scopes"]["financial_report"]["docs"], 1)
+        self.assertEqual(stats["scopes"]["financial_report"]["models"], ["test"])
         self.assertEqual(stats["scopes"]["knowledge"]["chunks"], 1)
         self.assertEqual(stats["scopes"]["investor_materials"]["chunks"], 0)
+
+    def test_overview_adds_per_scope_vector_state(self) -> None:
+        schema = schema_mod.load_schema()
+        collections = [
+            {
+                "name": schema.scope("financial_report").collection,
+                "count": 2,
+                "doc_types": list(schema.scope("financial_report").doc_types),
+                "configured": True,
+            },
+            {
+                "name": schema.scope("knowledge").collection,
+                "count": None,
+                "doc_types": list(schema.scope("knowledge").doc_types),
+                "configured": True,
+            },
+        ]
+        with mock.patch.object(
+            explorer, "chroma_collections", return_value={"collections": collections}
+        ):
+            data = explorer.overview(self.cfg)
+
+        filing = data["db"]["scopes"]["financial_report"]
+        self.assertEqual(filing["collection"], schema.scope("financial_report").collection)
+        self.assertEqual(filing["vectors"], 2)
+        self.assertFalse(filing["vector_unknown"])
+
+        knowledge = data["db"]["scopes"]["knowledge"]
+        self.assertIsNone(knowledge["vectors"])
+        self.assertTrue(knowledge["vector_unknown"])
 
     def test_db_stats_without_db(self) -> None:
         cfg = make_cfg(self.root / "empty")

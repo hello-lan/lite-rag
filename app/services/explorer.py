@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.paths import annual_path
+from lite_rag import schema as schema_mod
 from lite_rag.config import resolve_path
 from lite_rag.store import (
     CHUNK_TABLES,
@@ -67,7 +68,14 @@ def db_stats(cfg: dict) -> dict[str, Any]:
         scopes: dict[str, Any] = {}
         for scope, table in CHUNK_TABLES.items():
             if not _table_exists(conn, table):
-                scopes[scope] = {"table": table, "exists": False, "chunks": 0, "docs": 0, "doc_types": {}}
+                scopes[scope] = {
+                    "table": table,
+                    "exists": False,
+                    "chunks": 0,
+                    "docs": 0,
+                    "doc_types": {},
+                    "models": [],
+                }
                 continue
             chunks = int(conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"])
             docs = int(
@@ -76,12 +84,24 @@ def db_stats(cfg: dict) -> dict[str, Any]:
             rows = conn.execute(
                 f"SELECT doc_type, COUNT(*) AS n FROM {table} GROUP BY doc_type ORDER BY n DESC"
             ).fetchall()
+            models = [
+                row["embed_model_name"]
+                for row in conn.execute(
+                    f"""
+                    SELECT DISTINCT embed_model_name
+                    FROM {table}
+                    WHERE embed_model_name IS NOT NULL AND embed_model_name != ''
+                    ORDER BY embed_model_name
+                    """
+                ).fetchall()
+            ]
             scopes[scope] = {
                 "table": table,
                 "exists": True,
                 "chunks": chunks,
                 "docs": docs,
                 "doc_types": {row["doc_type"]: int(row["n"]) for row in rows},
+                "models": models,
             }
         total = sum(item["chunks"] for item in scopes.values())
     finally:
@@ -393,6 +413,15 @@ def overview(cfg: dict) -> dict[str, Any]:
         collections = chroma_collections(cfg)["collections"]
     except ExplorerError:
         collections = []
+    by_collection = {item["name"]: item for item in collections}
+    schema = schema_mod.load_schema()
+    for scope, item in stats["scopes"].items():
+        collection_name = schema.scope(scope).collection
+        collection = by_collection.get(collection_name)
+        count = collection["count"] if collection is not None else 0
+        item["collection"] = collection_name
+        item["vectors"] = count
+        item["vector_unknown"] = bool(collection is not None and count is None)
     source_info = sources(cfg)
     return {
         "db": stats,

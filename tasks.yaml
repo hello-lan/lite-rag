@@ -82,6 +82,10 @@ tasks:
     kind: builtin
     builtin: ingest
     params:
+      directory: {label: 需要导入的文件目录, type: text, required: true, default: corpus/03_splited,
+                  help: 项目根目录内的相对路径或绝对路径}
+      knowledge_base: {label: 目标知识库, type: text, required: true,
+                       help: 选择 schema.yaml 中定义的 knowledge base}
       mode:  {label: 模式, type: enum, values: [normal, check, bm25_only], default: normal}
       force: {label: 强制重写, type: bool}
     inputs:  [corpus/03_splited/**/*.json]

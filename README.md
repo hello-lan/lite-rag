@@ -297,7 +297,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 | 概览 | `/` | 流水线驾驶舱：知识库定义 / 语料准备 / 向量化入库 / 检索验证四阶段进度、下一步建议、待处理清单、关键指标和最近任务；技术明细折叠在「知识库明细」里 |
 | 知识库定义 | `/knowledge-base` | 概览三套语料、字段用途与可筛选能力；展示配置与数据库的结构差异，改完文件点「重新检查」即可，不用重启；「同步到数据库」与「重建知识库」分别对应 `schema apply` 和 `--reset` |
 | 语料准备 | `/corpus-prepare` | 本阶段概览与语料资产（PDF → JSON 是否就绪 / 过期）、`stage: prepare` 的任务卡片（含内置的上传 PDF），以及页面上新建 / 编辑任务 |
-| 向量化入库 | `/index-build` | `stage: index` 的任务（导入并向量化、重算向量），当前 sqlite / BM25 状态和最近运行 |
+| 向量化入库 | `/index-build` | 引导式导入：选择目录与目标知识库、格式预检、向量化入库；右侧展示索引健康与向量重算，下方按知识库展示文档 / chunk / 向量 / BM25 / 模型状态 |
 | 库内检视 | `/store-inspect` | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
 | RAG 问答 | `/rag-qa` | 选语料和筛选条件提问，调用对应的 `/query` 接口；筛选控件由 `/api/schema` 生成 |
 
@@ -320,13 +320,14 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 - `GET /api/scripts`、`POST /api/scripts/inspect`（列出脚本、静态扫描 argparse 参数，不执行脚本）
 - `GET /api/schema`（字段元数据、表 / collection / BM25 推导结果、DDL 差异；每次都重新比对 `schema.yaml`，`models_stale` 表示查询接口模型还是启动时的版本）
 - `POST /api/upload`
+- `POST /api/ingest/precheck`（按目录和目标知识库校验预切分 JSON；格式见 `IMPORT_JSON_FORMAT.md`）
 - `GET /api/jobs`、`GET /api/jobs/{id}?since=`、`POST /api/jobs/{id}/cancel`
 - `GET /api/runs`
 - `GET /api/stats`、`GET /api/options`、`GET /api/sources`、`GET /api/uploads`
 - `GET /api/sqlite/stats`、`GET /api/sqlite/rows`、`GET /api/sqlite/docs`
 - `GET /api/chroma/collections`、`GET /api/chroma/collections/{name}/items`
 
-`/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；阶段由 `tasks.yaml` 的 `inputs` / `outputs` 通配计数生成，新增任务不用改代码。它只读文件与元信息，不加载 embedding 模型。
+`/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；阶段由 `tasks.yaml` 的 `inputs` / `outputs` 通配计数生成，新增任务不用改代码。它只读文件与元信息，不加载 embedding 模型。`/api/stats` 的每个 `db.scopes[scope]` 还包含对应的 Chroma collection、向量条数、计数是否未知，以及 sqlite 中记录的 embedding 模型列表。
 
 `/api/tasks/{task_id}` 提交的任务和 `python main.py task run <id>` 走同一条 argv；上传只写 `corpus/`，内置的 `ingest`、`reembed`、`schema_apply` 会改 sqlite / Chroma / BM25。
 

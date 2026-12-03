@@ -136,6 +136,23 @@ class ProjectTasksTests(unittest.TestCase):
         self.assertIn("--code", argv)
         self.assertIn("--dump-segments", argv)
 
+    def test_ingest_requires_directory_and_knowledge_base(self) -> None:
+        task = self.tasks.get("ingest")
+        self.assertEqual(task.params["directory"].default, "corpus/03_splited")
+        self.assertTrue(task.params["directory"].required)
+        self.assertTrue(task.params["knowledge_base"].required)
+        with self.assertRaises(tasks_mod.TaskError):
+            tasks_mod.normalize_values(task, {"directory": "corpus/03_splited"})
+        values = tasks_mod.normalize_values(
+            task,
+            {
+                "directory": "corpus/03_splited/annual_reports",
+                "knowledge_base": "financial_report",
+            },
+        )
+        self.assertEqual(values["knowledge_base"], "financial_report")
+        self.assertEqual(values["mode"], "normal")
+
     def test_count_files_deduplicates_patterns(self) -> None:
         import tempfile
 

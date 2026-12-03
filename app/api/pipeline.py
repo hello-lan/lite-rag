@@ -8,10 +8,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import AppState
-from app.services import explorer, uploader
+from app.services import directories, explorer, uploader
 from lite_rag import schema as schema_mod
 from lite_rag import tasks as tasks_mod
 from lite_rag.config import resolve_path
+from lite_rag.ingest import check_split_directory
 
 
 class TaskRunRequest(BaseModel):
@@ -57,6 +58,13 @@ class ScriptInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script: str
+
+
+class IngestPrecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    directory: str = Field(default="corpus/03_splited", min_length=1)
+    knowledge_base: str = Field(min_length=1)
 
 
 class JobResponse(BaseModel):
@@ -212,6 +220,22 @@ def build_pipeline_router(state: AppState) -> APIRouter:
         except tasks_mod.TaskError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @router.post("/ingest/precheck")
+    def ingest_precheck(body: IngestPrecheckRequest) -> dict[str, Any]:
+        try:
+            return check_split_directory(state.cfg, body.directory, body.knowledge_base)
+        except (ValueError, schema_mod.SchemaError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/ingest/directories")
+    def ingest_directories(
+        path: str = Query(default="", description="预切分目录内的相对目录")
+    ) -> dict[str, Any]:
+        try:
+            return directories.list_import_directories(state.cfg, path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @router.post("/tasks")
     def create_task(body: TaskWriteRequest) -> dict[str, Any]:
         try:
@@ -344,6 +368,11 @@ def build_pipeline_router(state: AppState) -> APIRouter:
             "limits": {
                 "max_upload_mb": (state.cfg.get("app") or {}).get("max_upload_mb", 200),
                 "page_size": (state.cfg.get("app") or {}).get("page_size", 50),
+            },
+            "defaults": {
+                "split_dir": (state.cfg.get("paths") or {}).get(
+                    "split_dir", "corpus/03_splited"
+                ),
             },
         }
 

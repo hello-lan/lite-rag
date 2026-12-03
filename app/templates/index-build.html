@@ -5,39 +5,157 @@
 <div class="page-head">
   <div>
     <h1>向量化入库</h1>
-    <p>把 <span class="mono">corpus/03_splited</span> 里的 JSON 写入 sqlite、Chroma 和 BM25。存到哪张表、哪个向量库，由「知识库定义」里的规则推导。</p>
+    <p>选择预切分 JSON 目录和目标知识库，先检查格式，再写入分块、向量与关键词索引。</p>
   </div>
   <div class="actions" style="margin: 0">
     <a class="button-link" href="/knowledge-base">查看知识库定义</a>
-    <button class="primary" id="new-task" type="button" data-stage="index">新建任务</button>
-    <button id="refresh" type="button">刷新</button>
+    <button id="refresh" type="button">刷新状态</button>
   </div>
 </div>
 
-<section class="card">
-  <h2>当前库</h2>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>scope</th><th>表名</th><th class="num">chunk 数</th><th class="num">文档数</th><th>BM25</th></tr>
-      </thead>
-      <tbody id="index-rows">
-        <tr><td colspan="5" class="empty">加载中…</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <div class="muted small" id="index-hint"></div>
-</section>
+<div id="index-load-error" class="notice err hidden" role="alert"></div>
 
-<section class="card">
-  <h2>构建任务 <span class="hint">stage: index</span></h2>
-  <div class="task-grid" id="task-grid">
+<div class="index-workspace">
+  <section class="card import-workbench" id="import-workbench" aria-labelledby="import-title">
+    <div class="workbench-head">
+      <div>
+        <div class="eyebrow">导入并向量化</div>
+        <h2 id="import-title">把预切分 JSON 写入知识库</h2>
+        <p>同一目录中的文件必须属于所选知识库。正式写入前，后端会再次执行完整校验。</p>
+      </div>
+      <span class="badge" id="import-job-state">等待选择</span>
+    </div>
+
+    <div class="import-step">
+      <div class="step-heading">
+        <span class="step-number">1</span>
+        <div>
+          <h3>选择导入范围</h3>
+          <p>目录选择器只在预切分目录内浏览，也可以手动填写项目内路径。</p>
+        </div>
+      </div>
+      <div class="form-grid ingest-input-grid">
+        <div class="field">
+          <label for="ingest-directory">JSON 文件目录 <span class="req">*</span></label>
+          <div class="path-input-row">
+            <input id="ingest-directory" type="text" value="corpus/03_splited"
+              placeholder="corpus/03_splited/annual_reports" autocomplete="off">
+            <button id="ingest-browse" type="button">浏览目录</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ingest-knowledge-base">目标知识库 <span class="req">*</span></label>
+          <select id="ingest-knowledge-base" disabled>
+            <option value="">正在加载知识库…</option>
+          </select>
+        </div>
+      </div>
+      <div id="ingest-input-hint" class="field-message" aria-live="polite"></div>
+    </div>
+
+    <div class="import-step">
+      <div class="step-heading">
+        <span class="step-number">2</span>
+        <div>
+          <h3>检查文件格式</h3>
+          <p>提前发现字段缺失、知识库不匹配或无法解析的 JSON，不会写入索引。</p>
+        </div>
+        <button id="ingest-precheck" type="button">检查文件格式</button>
+      </div>
+      <div id="precheck-result" class="precheck-result hidden" aria-live="polite"></div>
+    </div>
+
+    <div class="import-step import-submit-step">
+      <div class="step-heading">
+        <span class="step-number">3</span>
+        <div>
+          <h3>生成向量并写入</h3>
+          <p>推荐先完成格式检查；未检查或检查失败时仍可继续，但会先要求确认。</p>
+        </div>
+      </div>
+      <details class="advanced-options">
+        <summary>高级操作</summary>
+        <div class="advanced-body">
+          <label class="check">
+            <input id="ingest-force" type="checkbox">
+            强制重写已有内容
+          </label>
+          <p class="muted small">强制重写会重新计算未变化文档的向量，通常只在排查索引异常时使用。</p>
+          <div class="advanced-action">
+            <span class="muted small">只按 sqlite 原文重建当前知识库的关键词索引，不重算向量。</span>
+            <button id="ingest-bm25" type="button">仅重建 BM25</button>
+          </div>
+        </div>
+      </details>
+      <div class="write-targets" aria-label="本次写入内容">
+        <div><b>SQLite</b><span>chunk 原文与元信息</span></div>
+        <div><b>Chroma</b><span>embedding 向量</span></div>
+        <div><b>BM25</b><span>关键词索引</span></div>
+      </div>
+      <div class="submit-row">
+        <button class="primary ingest-primary-action" id="ingest-run" type="button">
+          开始向量化
+        </button>
+        <span id="ingest-run-hint" class="field-message" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <div id="ingest-outcome" class="ingest-outcome hidden" aria-live="polite"></div>
+  </section>
+
+  <aside class="index-side-column" aria-label="索引健康与维护">
+    <section class="card side-card">
+      <div class="side-card-head">
+        <h2>索引健康</h2>
+        <span id="index-health-badge" class="badge">读取中</span>
+      </div>
+      <div id="index-health" class="health-summary">
+        <div class="skeleton-row"></div>
+      </div>
+    </section>
+
+    <section class="card side-card">
+      <div class="side-card-head">
+        <h2>维护</h2>
+        <span class="badge">Embedding</span>
+      </div>
+      <div id="reembed-warning" class="notice warn hidden"></div>
+      <p class="muted small">
+        更换 embedding 模型后按 sqlite 原文重算全部向量，BM25 不受影响。
+      </p>
+      <details id="reembed-advanced" class="advanced-options">
+        <summary>重算选项</summary>
+        <div class="advanced-body">
+          <label class="check">
+            <input id="reembed-force" type="checkbox">
+            模型没有变化也强制重写
+          </label>
+        </div>
+      </details>
+      <button id="reembed-run" type="button">按当前模型重算</button>
+      <div id="reembed-result" class="field-message" aria-live="polite"></div>
+    </section>
+  </aside>
+</div>
+
+<section class="card scope-health-section">
+  <div class="section-head">
+    <div>
+      <h2>知识库健康</h2>
+      <p class="muted small">向量覆盖、关键词索引和模型记录按知识库对比。</p>
+    </div>
+    <a href="/store-inspect">查看库数据</a>
+  </div>
+  <div id="scope-health-grid" class="scope-health-grid">
     <div class="skeleton-row"></div>
   </div>
 </section>
 
-<section class="card">
-  <h2>最近运行</h2>
+<details class="card runs-card" id="runs-card">
+  <summary>
+    <span>最近运行</span>
+    <span id="run-count" class="muted small"></span>
+  </summary>
   <div class="table-wrap">
     <table>
       <thead>
@@ -48,11 +166,11 @@
       </tbody>
     </table>
   </div>
-</section>
+</details>
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ static_url('/static/js/directory-picker.js') }}"></script>
 <script src="{{ static_url('/static/js/tasks.js') }}"></script>
-<script src="{{ static_url('/static/js/task-config.js') }}"></script>
 <script src="{{ static_url('/static/js/index-build.js') }}"></script>
 {% endblock %}

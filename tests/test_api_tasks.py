@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +123,77 @@ class TaskApiTests(unittest.TestCase):
     def test_inspect_outside_scripts_is_rejected(self) -> None:
         response = self.client.post("/api/scripts/inspect", json={"script": "../main.py"})
         self.assertEqual(response.status_code, 400)
+
+    def test_ingest_precheck_returns_contract_without_writing(self) -> None:
+        project = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory(dir=project, prefix="ingest-check-") as tmp:
+            directory = Path(tmp)
+            payload_data = {
+                "split": "test-v1",
+                "meta": {
+                    "scope": "knowledge",
+                    "doc_type": "investment_theory",
+                    "title": "测试",
+                    "year": 2024,
+                    "figure": "buffett",
+                    "occasion": "letter",
+                    "published_on": "2024-03-30",
+                },
+                "chunks": [{"text": "测试正文"}],
+            }
+            (directory / "one.json").write_text(
+                json.dumps(payload_data, ensure_ascii=False), encoding="utf-8"
+            )
+            relative = directory.relative_to(project).as_posix()
+            response = self.client.post(
+                "/api/ingest/precheck",
+                json={"directory": relative, "knowledge_base": "knowledge"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertTrue(data["ok"], data)
+        self.assertEqual(data["file_count"], 1)
+        self.assertEqual(data["contract"]["knowledge_base"], "knowledge")
+        self.assertIn("example", data["contract"])
+
+    def test_ingest_precheck_rejects_unknown_knowledge_base(self) -> None:
+        response = self.client.post(
+            "/api/ingest/precheck",
+            json={"directory": "corpus/03_splited", "knowledge_base": "missing"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_ingest_directory_picker_lists_project_subdirectories(self) -> None:
+        response = self.client.get(
+            "/api/ingest/directories", params={"path": "corpus/03_splited"}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["root"], "corpus/03_splited")
+        self.assertEqual(data["path"], "corpus/03_splited")
+        self.assertIsNone(data["parent"])
+        self.assertIsInstance(data["json_count"], int)
+        self.assertTrue(all(isinstance(item["json_count"], int) for item in data["entries"]))
+        names = [item["name"] for item in data["entries"]]
+        self.assertIn("annual_reports", names)
+        self.assertEqual(names, sorted(names, key=str.casefold))
+
+    def test_ingest_directory_picker_rejects_outside_path(self) -> None:
+        response = self.client.get("/api/ingest/directories", params={"path": "../"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("项目根目录内", response.text)
+
+    def test_ingest_directory_picker_does_not_expose_project_code_dirs(self) -> None:
+        root_response = self.client.get("/api/ingest/directories")
+        self.assertEqual(root_response.status_code, 200, root_response.text)
+        self.assertEqual(
+            root_response.json()["path"],
+            "corpus/03_splited",
+        )
+
+        response = self.client.get("/api/ingest/directories", params={"path": "app"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("只能访问导入目录", response.text)
 
 
 if __name__ == "__main__":

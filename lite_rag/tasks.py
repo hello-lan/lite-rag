@@ -779,13 +779,25 @@ def run_builtin(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> Any:
         raise TaskError("上传由页面的文件接口处理，不能作为后台任务执行")
     if task.builtin == "ingest":
         mode = values.get("mode") or "normal"
+        directory = values.get("directory") or (cfg.get("paths") or {}).get("split_dir")
+        knowledge_base = values.get("knowledge_base")
+        try:
+            schema_mod.scope(str(knowledge_base or ""))
+        except schema_mod.SchemaError as exc:
+            raise TaskError(f"目标知识库无效: {exc}") from exc
         ingest_split_documents(
             cfg,
             force=bool(values.get("force")),
             check=mode == "check",
             bm25_only=mode == "bm25_only",
+            split_dir=directory,
+            knowledge_base=knowledge_base,
         )
-        return {"mode": mode}
+        return {
+            "mode": mode,
+            "directory": directory,
+            "knowledge_base": knowledge_base,
+        }
     if task.builtin == "reembed":
         reembed_vectors(cfg, force=bool(values.get("force")))
         return {"force": bool(values.get("force"))}

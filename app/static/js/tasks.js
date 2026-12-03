@@ -5,6 +5,8 @@
   const RAG = window.RAG;
   if (!RAG) return;
 
+  const esc = (value) => RAG.escape(value === null || value === undefined ? "" : value);
+
   const TYPE_LABEL = {
     text: "文本",
     int: "整数",
@@ -53,6 +55,254 @@
         <label for="${id}">${RAG.escape(param.label)}${required}</label>
         ${control}${help}
       </div>`;
+  }
+
+  function ingestContractHtml(contract, open) {
+    const rules = (contract.required_by_doc_type || [])
+      .map((item) => {
+        const required = (item.required || []).map((name) => `<code>${esc(name)}</code>`).join("、");
+        const conditions = (item.conditional || [])
+          .map(
+            (rule) =>
+              `<li><code>${esc(rule.field)}</code>：${esc(rule.when)}${
+                rule.required ? "，必填" : ""
+              }</li>`
+          )
+          .join("");
+        return `<li><b>${esc(item.label || item.doc_type)}</b>（<code>${esc(
+          item.doc_type
+        )}</code>）：${required || "无额外字段"}${
+          conditions ? `<ul>${conditions}</ul>` : ""
+        }</li>`;
+      })
+      .join("");
+    return `<details class="ingest-contract"${open ? " open" : ""}>
+      <summary>目标知识库格式与必填字段</summary>
+      <div class="muted small">${esc(contract.locations || "")}</div>
+      <ul class="ingest-rules">${rules}</ul>
+      <pre class="plan">${esc(JSON.stringify(contract.example || {}, null, 2))}</pre>
+    </details>`;
+  }
+
+  function renderIngestResult(target, result) {
+    if (!target) return;
+    if (!result) {
+      target.innerHTML = "";
+      target.classList.add("hidden");
+      return;
+    }
+    target.classList.remove("hidden");
+    if (result.ok) {
+      const warnings = (result.warnings || []).length
+        ? `<div class="muted small">${result.warnings
+            .slice(0, 5)
+            .map((item) => `${esc(item.file)}：${esc(item.message)}`)
+            .join("<br>")}</div>`
+        : "";
+      target.innerHTML = `<div class="notice ok">
+          <b>格式预检通过</b>：${RAG.fmtNum(result.valid_files)} 个文件，
+          ${RAG.fmtNum(result.chunk_count)} 个 chunk 与
+          ${esc(result.knowledge_base_label || result.knowledge_base)} 匹配。
+        </div>${warnings}${ingestContractHtml(result.contract, false)}`;
+      return;
+    }
+    const errors = (result.errors || [])
+      .slice(0, 50)
+      .map(
+        (item) =>
+          `<li><code>${esc(item.file)}</code>${
+            item.loc && item.loc !== "file" ? ` [${esc(item.loc)}]` : ""
+          }：${esc(item.message)}</li>`
+      )
+      .join("");
+    const remaining = Math.max(0, (result.errors || []).length - 50);
+    target.innerHTML = `<div class="notice err">
+        <b>格式不匹配</b>：${RAG.fmtNum(result.valid_files)} 个有效，
+        ${RAG.fmtNum(result.invalid_files)} 个无效。
+        <ul class="ingest-errors">${errors}</ul>
+        ${remaining ? `<div class="muted small">还有 ${remaining} 条错误未展开。</div>` : ""}
+      </div>${ingestContractHtml(result.contract, true)}`;
+  }
+
+  /** 内置「导入并向量化」卡片：目录 + 目标知识库 + 同步格式预检。 */
+  function ingestCard(task, opts) {
+    const params = Object.fromEntries((task.params || []).map((item) => [item.name, item]));
+    const directoryParam = params.directory || {};
+    const modeParam = params.mode || {};
+    const modeValues = modeParam.values || ["normal", "check", "bm25_only"];
+    const card = document.createElement("article");
+    card.className = "task-card";
+    card.setAttribute("data-task-id", task.id);
+    const uid = task.id;
+    card.innerHTML = `
+      <div class="task-head">
+        <div>
+          <h3>${esc(task.label)}</h3>
+          <div class="muted small"><code>内置导入</code></div>
+        </div>
+        <div class="task-tags"><span class="badge">内置</span></div>
+      </div>
+      ${task.description ? `<p class="muted small task-desc">${esc(task.description)}</p>` : ""}
+      <details class="task-details" open>
+        <summary>导入参数</summary>
+        <div class="form-grid">
+          <div class="field full">
+            <label for="${uid}-directory">需要导入的文件目录 <span class="req">*</span></label>
+            <div class="path-input-row">
+              <input id="${uid}-directory" type="text" data-ingest="directory"
+                value="${esc(directoryParam.default || "corpus/03_splited")}"
+                placeholder="corpus/03_splited/annual_reports"
+                aria-describedby="${uid}-directory-help">
+              <button type="button" data-ingest-browse>浏览…</button>
+            </div>
+            <div class="muted small" id="${uid}-directory-help">目录选择器只能在预切分目录内浏览；输入框仍支持手动填写项目内的导入目录。</div>
+          </div>
+          <div class="field">
+            <label for="${uid}-knowledge-base">目标知识库 <span class="req">*</span></label>
+            <select id="${uid}-knowledge-base" data-ingest="knowledge-base" disabled>
+              <option value="">加载知识库…</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="${uid}-mode">模式</label>
+            <select id="${uid}-mode" data-ingest="mode">
+              ${modeValues
+                .map(
+                  (value) =>
+                    `<option value="${esc(value)}"${
+                      (modeParam.default || "normal") === value ? " selected" : ""
+                    }>${esc(value)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="field full">
+            <label class="check"><input type="checkbox" data-ingest="force"> 强制重写</label>
+          </div>
+        </div>
+      </details>
+      <div class="ingest-result hidden" data-ingest-result></div>
+      <div class="task-actions">
+        <button type="button" data-ingest-check>测试文件格式</button>
+        <button class="primary" type="button" data-ingest-run>运行</button>
+        <span class="muted small" data-ingest-hint></span>
+      </div>`;
+
+    const directory = card.querySelector('[data-ingest="directory"]');
+    const browseButton = card.querySelector("[data-ingest-browse]");
+    const knowledgeBase = card.querySelector('[data-ingest="knowledge-base"]');
+    const mode = card.querySelector('[data-ingest="mode"]');
+    const force = card.querySelector('[data-ingest="force"]');
+    const resultBox = card.querySelector("[data-ingest-result]");
+    const checkButton = card.querySelector("[data-ingest-check]");
+    const runButton = card.querySelector("[data-ingest-run]");
+    const hint = card.querySelector("[data-ingest-hint]");
+
+    function values() {
+      const result = {
+        directory: directory.value.trim(),
+        knowledge_base: knowledgeBase.value,
+      };
+      if (mode.value) result.mode = mode.value;
+      if (force.checked) result.force = true;
+      return result;
+    }
+
+    function requireInputs() {
+      const current = values();
+      if (!current.directory || !current.knowledge_base) {
+        if (!current.directory) directory.focus();
+        else knowledgeBase.focus();
+        hint.textContent = "文件目录和目标知识库都要填写";
+        hint.className = "muted small err-text";
+        return null;
+      }
+      hint.className = "muted small";
+      hint.textContent = "";
+      return current;
+    }
+
+    RAG.get("/api/options")
+      .then((data) => {
+        const scopes = data.scopes || [];
+        knowledgeBase.innerHTML =
+          '<option value="">请选择知识库…</option>' +
+          scopes
+            .map(
+              (item) =>
+                `<option value="${esc(item.name)}">${esc(item.label)}（${esc(item.name)}）</option>`
+            )
+            .join("");
+        knowledgeBase.disabled = false;
+      })
+      .catch((err) => {
+        knowledgeBase.innerHTML = '<option value="">加载失败</option>';
+        hint.textContent = err.message;
+        hint.className = "muted small err-text";
+      });
+
+    knowledgeBase.addEventListener("change", () => renderIngestResult(resultBox, null));
+    directory.addEventListener("input", () => renderIngestResult(resultBox, null));
+    browseButton.addEventListener("click", () => {
+      if (typeof RAG.openDirectoryPicker !== "function") {
+        hint.textContent = "目录选择器脚本没有加载，请刷新页面";
+        hint.className = "muted small err-text";
+        return;
+      }
+      RAG.openDirectoryPicker(directory.value.trim(), (selected) => {
+        directory.value = selected;
+        directory.dispatchEvent(new Event("input", { bubbles: true }));
+        hint.className = "muted small";
+        hint.textContent = "";
+      });
+    });
+
+    checkButton.addEventListener("click", async () => {
+      const current = requireInputs();
+      if (!current) return;
+      checkButton.disabled = true;
+      checkButton.textContent = "检查中…";
+      resultBox.classList.remove("hidden");
+      resultBox.innerHTML = '<div class="muted small">正在读取 JSON 并校验字段…</div>';
+      try {
+        const report = await RAG.post("/api/ingest/precheck", current);
+        renderIngestResult(resultBox, report);
+      } catch (err) {
+        resultBox.innerHTML = `<div class="notice err">${esc(err.message)}</div>`;
+      } finally {
+        checkButton.disabled = false;
+        checkButton.textContent = "测试文件格式";
+      }
+    });
+
+    runButton.addEventListener("click", async () => {
+      const current = requireInputs();
+      if (!current) return;
+      runButton.disabled = true;
+      runButton.textContent = "提交中…";
+      try {
+        const response = await RAG.post(`/api/tasks/${encodeURIComponent(task.id)}`, {
+          values: current,
+        });
+        runButton.disabled = false;
+        runButton.textContent = "运行";
+        RAG.startJob(response, {
+          title: task.label,
+          onDone: () => {
+            RAG.loadFlowBar(true);
+            if (opts.onDone) opts.onDone();
+          },
+        });
+      } catch (err) {
+        runButton.disabled = false;
+        runButton.textContent = "运行";
+        hint.textContent = err.message;
+        hint.className = "muted small err-text";
+        RAG.toast(err.message, "error");
+      }
+    });
+
+    return card;
   }
 
   /** 内置「上传」任务的卡片：表单字段与参数卡片不同，但外观、位置都和其他任务一致。 */
@@ -147,6 +397,7 @@
   RAG.taskCard = function (task, options) {
     const opts = options || {};
     if (task.builtin === "upload") return uploadCard(task, opts);
+    if (task.builtin === "ingest") return ingestCard(task, opts);
     const card = document.createElement("article");
     card.className = "task-card";
     card.setAttribute("data-task-id", task.id);

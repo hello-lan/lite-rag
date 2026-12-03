@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from lite_rag import schema as schema_mod
 from lite_rag.config import log, resolve_path
 from lite_rag.documents import (
     iter_split_files,
     load_split_file,
+    load_split_file_checked,
     relative_to_root,
+    required_fields,
     source_doc_id,
 )
 from lite_rag.meta import DocMeta, doc_from_row
@@ -81,6 +86,198 @@ def _scan_dirs(configured: Path, directory: Path | str | None, cfg: dict) -> tup
 
 def split_scan_dirs(cfg: dict, directory: Path | str | None) -> tuple[Path, Path]:
     return _scan_dirs(split_dir_of(cfg), directory, cfg)
+
+
+def resolve_import_directory(cfg: dict, directory: Path | str | None) -> Path:
+    """解析管理台导入目录，并确保真实路径仍位于项目根目录内。"""
+    raw = directory or split_dir_of(cfg)
+    root = Path(cfg.get("_root") or ".").resolve()
+    chosen = resolve_path(cfg, raw)
+    try:
+        resolved = chosen.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"导入目录不存在或无法访问: {chosen}") from exc
+    if not resolved.is_dir():
+        raise ValueError(f"导入目录不是文件夹: {resolved}")
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"导入目录必须位于项目根目录内: {resolved}") from exc
+    return resolved
+
+
+def _sample_value(name: str, defined) -> Any:
+    examples = {
+        "stock_name": "示例公司",
+        "stock_code": "000333",
+        "period": "2024",
+        "published_on": "2024-03-30",
+        "year": 2024,
+        "title": "示例文档",
+    }
+    if name in examples:
+        return examples[name]
+    if defined.type == "int":
+        return defined.minimum if defined.minimum is not None else 1
+    if defined.type == "enum" and defined.values:
+        return next(iter(defined.values))
+    return f"示例{defined.label or name}"
+
+
+def ingest_contract(scope: str) -> dict[str, Any]:
+    """生成页面上可直接展示的目标知识库 JSON 契约。"""
+    scoped = schema_mod.scope(scope)
+    doc_type = next(iter(scoped.types))
+    base_required = required_fields(scope, doc_type, {})
+    meta: dict[str, Any] = {
+        "scope": scope,
+        "doc_type": doc_type,
+        "title": "示例文档",
+    }
+    for name in base_required:
+        defined = scoped.field(name)
+        if defined is not None:
+            meta[name] = _sample_value(name, defined)
+
+    rules = []
+    for type_name, type_label in scoped.types.items():
+        required = list(required_fields(scope, type_name, {}))
+        conditional = []
+        if scope == "financial_report":
+            conditional.append(
+                {
+                    "field": "entity",
+                    "when": "section 为 financials 或 notes",
+                    "required": True,
+                }
+            )
+        if scope == "knowledge" and type_name != "investment_theory":
+            conditional.append(
+                {
+                    "field": "figure/occasion",
+                    "when": "仅 investment_theory 可使用",
+                    "required": False,
+                }
+            )
+        rules.append(
+            {
+                "doc_type": type_name,
+                "label": type_label,
+                "required": required,
+                "conditional": conditional,
+            }
+        )
+
+    return {
+        "knowledge_base": scope,
+        "knowledge_base_label": scoped.label,
+        "top_level": ["split", "meta", "chunks"],
+        "locations": "业务字段可写在 meta，也可由每个 chunk 覆盖；chunks[].text 是正文。",
+        "required_by_doc_type": rules,
+        "example": {
+            "split": "external",
+            "meta": meta,
+            "chunks": [{"text": "示例正文，必须是非空字符串。"}],
+        },
+    }
+
+
+def _error_location(message: str) -> str:
+    matched = re.match(
+        r"((?:meta(?:\.[A-Za-z0-9_]+)?|chunks\[\d+\](?:\.[A-Za-z0-9_]+)?))",
+        message,
+    )
+    if matched:
+        return matched.group(1)
+    return "file"
+
+
+def check_split_directory(
+    cfg: dict,
+    directory: Path | str | None,
+    knowledge_base: str,
+) -> dict[str, Any]:
+    """同步预检目录：只读取文件，不加载模型，也不访问数据库。"""
+    loaded_schema = schema_mod.load_schema()
+    try:
+        scoped = loaded_schema.scope(knowledge_base)
+    except schema_mod.SchemaError as exc:
+        raise ValueError(str(exc)) from exc
+
+    resolved = resolve_import_directory(cfg, directory)
+    files = iter_split_files(resolved)
+    errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
+    valid_files = 0
+    chunk_count = 0
+
+    if not files:
+        errors.append(
+            {
+                "file": ".",
+                "loc": "directory",
+                "message": "目录里没有可导入的 JSON 文件",
+            }
+        )
+
+    root = Path(cfg.get("_root") or resolved).resolve()
+    for path in files:
+        try:
+            relative = path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            relative = path.as_posix()
+        try:
+            texts, _docs, _split_cfg, file_warnings = load_split_file_checked(
+                path, expected_scope=scoped.name
+            )
+        except ValueError as exc:
+            message = str(exc)
+            errors.append(
+                {
+                    "file": relative,
+                    "loc": _error_location(message),
+                    "message": message,
+                }
+            )
+            continue
+        valid_files += 1
+        chunk_count += len(texts)
+        warnings.extend(
+            {"file": relative, "message": message} for message in file_warnings
+        )
+
+    return {
+        "ok": not errors,
+        "directory": resolved.relative_to(root).as_posix() if resolved != root else ".",
+        "knowledge_base": scoped.name,
+        "knowledge_base_label": scoped.label,
+        "file_count": len(files),
+        "valid_files": valid_files,
+        "invalid_files": len(files) - valid_files,
+        "chunk_count": chunk_count,
+        "errors": errors,
+        "warnings": warnings,
+        "contract": ingest_contract(scoped.name),
+    }
+
+
+def _raise_check_errors(report: dict[str, Any]) -> None:
+    if report["ok"]:
+        return
+    lines = [
+        f"{report['knowledge_base_label']} 格式预检失败："
+        f"{report['invalid_files']} 个文件不匹配。"
+    ]
+    for item in report["errors"][:50]:
+        lines.append(f"- {item['file']} [{item['loc']}] {item['message']}")
+    remaining = len(report["errors"]) - 50
+    if remaining > 0:
+        lines.append(f"- 还有 {remaining} 条错误，请先修正当前文件。")
+    lines.append(
+        "格式示例：\n"
+        + json.dumps(report["contract"]["example"], ensure_ascii=False, indent=2)
+    )
+    raise SystemExit("\n".join(lines))
 
 
 def _path_under(source_path: str, directory: Path, root: Path) -> bool:
@@ -168,10 +365,13 @@ def prune_missing(
     root: Path,
     skip_under: Path | None = None,
     only_under: Path | None = None,
+    only_scope: str | None = None,
 ) -> int:
     rows = list_source_docs(conn)
     removed = 0
     for row in rows:
+        if only_scope is not None and row["scope"] != only_scope:
+            continue
         source_path = row["source_path"] or ""
         if skip_under is not None and _path_under(source_path, skip_under, root):
             continue
@@ -346,9 +546,24 @@ def check_split_documents(split_dir: Path) -> None:
         )
 
 
-def ingest_split_file(conn, client, cfg, split_dir, path, force: bool, *, id_root: Path) -> str:
+def ingest_split_file(
+    conn,
+    client,
+    cfg,
+    split_dir,
+    path,
+    force: bool,
+    *,
+    id_root: Path,
+    knowledge_base: str | None = None,
+) -> str:
     try:
-        texts, docs, split_cfg = load_split_file(path)
+        if knowledge_base:
+            texts, docs, split_cfg, _warnings = load_split_file_checked(
+                path, expected_scope=knowledge_base
+            )
+        else:
+            texts, docs, split_cfg = load_split_file(path)
     except ValueError as exc:
         raise SystemExit(f"{_relative(split_dir, path)}: {exc}") from exc
     return store_chunks(
@@ -372,15 +587,33 @@ def ingest_split_documents(
     check: bool,
     bm25_only: bool = False,
     split_dir: Path | str | None = None,
+    knowledge_base: str | None = None,
 ) -> None:
     directory, id_root = split_scan_dirs(cfg, split_dir)
+    report = None
+    if knowledge_base and not bm25_only:
+        directory = resolve_import_directory(cfg, directory)
+        report = check_split_directory(cfg, directory, knowledge_base)
+        if report["warnings"]:
+            for item in report["warnings"][:20]:
+                log.warning("%s: %s", item["file"], item["message"])
+        _raise_check_errors(report)
+
     db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
     bm25_files = list(bm25_paths(cfg).values())
 
     if check:
         if not directory.exists():
             raise SystemExit(f"预切分目录不存在: {directory}")
-        check_split_documents(directory)
+        if report is None:
+            check_split_documents(directory)
+        else:
+            log.info(
+                "预检通过：%s 个文件，%s 个 chunk，目标知识库 %s",
+                report["file_count"],
+                report["chunk_count"],
+                report["knowledge_base"],
+            )
         return
 
     if bm25_only:
@@ -423,12 +656,22 @@ def ingest_split_documents(
             live_ids={source_doc_id(id_root, path) for path in files},
             root=cfg["_root"],
             only_under=directory,
+            only_scope=knowledge_base,
         )
         conn.commit()
         counts = {"written": 0, "repaired": 0, "retagged": 0, "skipped": 0}
         for path in files:
             try:
-                status = ingest_split_file(conn, client, cfg, directory, path, force, id_root=id_root)
+                status = ingest_split_file(
+                    conn,
+                    client,
+                    cfg,
+                    directory,
+                    path,
+                    force,
+                    id_root=id_root,
+                    knowledge_base=knowledge_base,
+                )
                 conn.commit()
             except Exception:
                 conn.rollback()

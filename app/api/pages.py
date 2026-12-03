@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Callable
 
@@ -27,10 +28,10 @@ def asset_url(path: str) -> str:
         return path
     target = STATIC_DIR / path[len(prefix) :]
     try:
-        stamp = int(target.stat().st_mtime)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()[:16]
     except OSError:
         return path
-    return f"{path}?v={stamp}"
+    return f"{path}?v={digest}"
 
 
 templates.env.globals["asset"] = asset_url
@@ -102,7 +103,7 @@ def build_pages_router() -> APIRouter:
             }
             for name, item in PAGES.items()
         ]
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request,
             page["template"],
             {
@@ -111,6 +112,10 @@ def build_pages_router() -> APIRouter:
                 "scopes_info": scopes_info(),
             },
         )
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return response
 
     def _page_view(key: str) -> Callable[[Request], HTMLResponse]:
         def view(request: Request) -> HTMLResponse:

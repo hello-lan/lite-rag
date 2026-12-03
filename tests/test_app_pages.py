@@ -1,0 +1,64 @@
+"""管理页面 HTML 与静态资源缓存版本。"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+
+class PageCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(create_app(keep_model=False))
+
+    def tearDown(self) -> None:
+        self.client.close()
+
+    def test_index_page_is_not_cached_and_assets_use_content_hash(self) -> None:
+        response = self.client.get("/index-build")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.headers["pragma"], "no-cache")
+
+        matched = re.search(r"/static/js/tasks\.js\?v=([0-9a-f]+)", response.text)
+        self.assertIsNotNone(matched)
+        target = Path(__file__).resolve().parent.parent / "app/static/js/tasks.js"
+        expected = hashlib.sha256(target.read_bytes()).hexdigest()[:16]
+        self.assertEqual(matched.group(1), expected)
+
+        picker = re.search(
+            r"/static/js/directory-picker\.js\?v=([0-9a-f]+)", response.text
+        )
+        self.assertIsNotNone(picker)
+        picker_target = (
+            Path(__file__).resolve().parent.parent
+            / "app/static/js/directory-picker.js"
+        )
+        picker_expected = hashlib.sha256(picker_target.read_bytes()).hexdigest()[:16]
+        self.assertEqual(picker.group(1), picker_expected)
+
+    def test_index_page_contains_guided_workbench(self) -> None:
+        response = self.client.get("/index-build")
+        self.assertEqual(response.status_code, 200)
+        for element_id in (
+            "import-workbench",
+            "ingest-directory",
+            "ingest-knowledge-base",
+            "ingest-precheck",
+            "ingest-run",
+            "index-health",
+            "scope-health-grid",
+            "run-rows",
+        ):
+            self.assertIn(f'id="{element_id}"', response.text)
+        self.assertIn("开始向量化", response.text)
+        self.assertIn("知识库健康", response.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
