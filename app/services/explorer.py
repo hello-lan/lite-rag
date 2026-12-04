@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from lite_rag.store import (
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
+MAX_METADATA_FILTERS = 10
 
 
 class ExplorerError(ValueError):
@@ -54,6 +56,117 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)
     ).fetchone()
     return row is not None
+
+
+def _metadata_filters(
+    scope: str,
+    metadata: str | dict[str, Any] | None,
+    *,
+    allowed: set[str] | None = None,
+) -> dict[str, Any]:
+    """解析页面传入的等值筛选条件，只接受白名单内的非空标量。"""
+    if not metadata:
+        return {}
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError as exc:
+            raise ExplorerError("metadata 必须是合法的 JSON 对象") from exc
+    if not isinstance(metadata, dict):
+        raise ExplorerError("metadata 必须是 JSON 对象")
+    if len(metadata) > MAX_METADATA_FILTERS:
+        raise ExplorerError(f"metadata 最多允许 {MAX_METADATA_FILTERS} 个条件")
+
+    defined = {item.name: item for item in schema_mod.scope(scope).fields.values()}
+    permitted = allowed or {
+        name for name, item in defined.items() if item.role == "meta"
+    }
+    parsed: dict[str, Any] = {}
+    for name, value in metadata.items():
+        if name not in permitted:
+            names = "、".join(sorted(permitted)) or "无"
+            raise ExplorerError(f"字段 {name} 不能筛选；可用字段：{names}")
+        if value is None or isinstance(value, (dict, list, tuple, bool)):
+            raise ExplorerError(f"字段 {name} 的筛选值必须是字符串或数字")
+        text = str(value).strip()
+        if not text:
+            continue
+        field = defined.get(name)
+        if field is not None and field.type == "int":
+            try:
+                parsed[name] = int(text)
+            except ValueError as exc:
+                raise ExplorerError(f"字段 {name} 必须是整数") from exc
+        else:
+            parsed[name] = text
+    return parsed
+
+
+def _chroma_filter_fields() -> set[str]:
+    names = {"source_doc_id", "doc_type"}
+    for scope_name in schema_mod.scopes():
+        names.update(schema_mod.scope(scope_name).chroma_fields)
+    return names
+
+
+def _sqlite_chunk_texts(cfg: dict, scope: str, ids: list[Any]) -> dict[str, str]:
+    """旧版 collection 可能没有保存 documents，用同 id 的 sqlite 原文回填。"""
+    db_path = _db_path(cfg)
+    if not db_path.is_file():
+        return {}
+    table = CHUNK_TABLES.get(scope)
+    if not table or "chunk_text" not in required_columns(scope):
+        return {}
+    numeric_ids: list[int] = []
+    for value in ids:
+        try:
+            numeric_ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    if not numeric_ids:
+        return {}
+    placeholders = ",".join("?" for _ in numeric_ids)
+    conn = _ro_connect(db_path)
+    try:
+        if not _table_exists(conn, table):
+            return {}
+        rows = conn.execute(
+            f"SELECT id, chunk_text FROM {table} WHERE id IN ({placeholders})",
+            numeric_ids,
+        ).fetchall()
+        return {str(row["id"]): row["chunk_text"] or "" for row in rows}
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+
+
+def _sqlite_matching_chunk_ids(cfg: dict, scope: str, q: str) -> list[int]:
+    """Chroma 未保存 documents 时，用 sqlite 原文定位对应向量 ID。"""
+    db_path = _db_path(cfg)
+    table = CHUNK_TABLES.get(scope)
+    if not db_path.is_file() or not table or "chunk_text" not in required_columns(scope):
+        return []
+    conn = _ro_connect(db_path)
+    try:
+        if not _table_exists(conn, table):
+            return []
+        rows = conn.execute(
+            f"SELECT id FROM {table} WHERE chunk_text LIKE ? ORDER BY id",
+            (f"%{q}%",),
+        ).fetchall()
+        return [int(row["id"]) for row in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+
+
+def _collection_scope(name: str) -> str | None:
+    for candidate in schema_mod.scopes():
+        if schema_mod.scope(candidate).collection == name:
+            return candidate
+    return None
 
 
 # ---------------------------------------------------------------- sqlite
@@ -126,6 +239,10 @@ def list_rows(
     doc_type: str = "",
     stock_code: str = "",
     source_doc_id: str = "",
+    metadata: str | dict[str, Any] | None = None,
+    order: str = "id",
+    direction: str = "asc",
+    chunk_id: int | None = None,
 ) -> dict[str, Any]:
     _scope(scope)
     db_path = _db_path(cfg)
@@ -139,9 +256,11 @@ def list_rows(
     where: list[str] = []
     params: list[Any] = []
     if q:
-        where.append("(chunk_text LIKE ? OR title LIKE ? OR source_name LIKE ?)")
+        where.append(
+            "(chunk_text LIKE ? OR title LIKE ? OR source_name LIKE ? OR source_path LIKE ?)"
+        )
         like = f"%{q}%"
-        params.extend([like, like, like])
+        params.extend([like, like, like, like])
     if doc_type and "doc_type" in allowed:
         where.append("doc_type = ?")
         params.append(doc_type)
@@ -151,7 +270,21 @@ def list_rows(
     if source_doc_id:
         where.append("source_doc_id = ?")
         params.append(source_doc_id)
+    if chunk_id is not None:
+        where.append("id = ?")
+        params.append(int(chunk_id))
+    for name, value in _metadata_filters(scope, metadata).items():
+        if name not in allowed:
+            raise ExplorerError(f"字段 {name} 不存在于 {scope}")
+        where.append(f"{name} = ?")
+        params.append(value)
     clause = f" WHERE {' AND '.join(where)}" if where else ""
+    order_column = {"id": "id", "chunk_idx": "chunk_idx"}.get(order)
+    if order_column is None:
+        raise ExplorerError("order 只能是 id 或 chunk_idx")
+    order_direction = direction.strip().lower()
+    if order_direction not in {"asc", "desc"}:
+        raise ExplorerError("direction 只能是 asc 或 desc")
 
     conn = _ro_connect(db_path)
     try:
@@ -159,7 +292,12 @@ def list_rows(
             raise ExplorerError(f"表 {table} 不存在，请先导入数据")
         total = int(conn.execute(f"SELECT COUNT(*) AS n FROM {table}{clause}", params).fetchone()["n"])
         rows = conn.execute(
-            f"SELECT {chunk_select_columns(scope)} FROM {table}{clause} ORDER BY id LIMIT ? OFFSET ?",
+            f"""
+            SELECT {chunk_select_columns(scope)}
+            FROM {table}{clause}
+            ORDER BY {order_column} {order_direction.upper()}
+            LIMIT ? OFFSET ?
+            """,
             [*params, size, (page - 1) * size],
         ).fetchall()
     finally:
@@ -182,43 +320,88 @@ def list_docs(
     *,
     scope: str,
     q: str = "",
-    limit: int = 500,
+    page: int = 1,
+    size: int = 20,
+    doc_type: str = "",
+    stock_code: str = "",
+    metadata: str | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     _scope(scope)
+    page = max(1, int(page))
+    size = max(1, min(2000, int(size)))
     db_path = _db_path(cfg)
     if not db_path.is_file():
-        return {"scope": scope, "docs": []}
+        return {
+            "scope": scope,
+            "docs": [],
+            "page": page,
+            "size": size,
+            "total": 0,
+            "pages": 1,
+        }
     table = CHUNK_TABLES[scope]
     allowed = required_columns(scope)
     extra = [name for name in ("stock_name", "stock_code") if name in allowed]
     select_extra = "".join(f", MIN({name}) AS {name}" for name in extra)
-    where = ""
+    where: list[str] = []
     params: list[Any] = []
     if q:
-        where = " WHERE (title LIKE ? OR source_name LIKE ?)"
+        where.append("(title LIKE ? OR source_name LIKE ? OR source_path LIKE ?)")
         like = f"%{q}%"
-        params.extend([like, like])
+        params.extend([like, like, like])
+    if doc_type and "doc_type" in allowed:
+        where.append("doc_type = ?")
+        params.append(doc_type)
+    if stock_code and "stock_code" in allowed:
+        where.append("stock_code = ?")
+        params.append(stock_code)
+    for name, value in _metadata_filters(scope, metadata).items():
+        if name not in allowed:
+            raise ExplorerError(f"字段 {name} 不存在于 {scope}")
+        where.append(f"{name} = ?")
+        params.append(value)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
 
     conn = _ro_connect(db_path)
     try:
         if not _table_exists(conn, table):
-            return {"scope": scope, "docs": []}
+            return {
+                "scope": scope,
+                "docs": [],
+                "page": page,
+                "size": size,
+                "total": 0,
+                "pages": 1,
+            }
+        total = int(
+            conn.execute(
+                f"SELECT COUNT(DISTINCT source_doc_id) AS n FROM {table}{clause}",
+                params,
+            ).fetchone()["n"]
+        )
         rows = conn.execute(
             f"""
             SELECT source_doc_id, MIN(source_name) AS source_name, MIN(source_path) AS source_path,
                    MIN(doc_type) AS doc_type, MIN(title) AS title,
                    COUNT(*) AS chunks, MIN(chunk_idx) AS first_chunk, MAX(chunk_idx) AS last_chunk
                    {select_extra}
-            FROM {table}{where}
+            FROM {table}{clause}
             GROUP BY source_doc_id
             ORDER BY MIN(source_name)
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            [*params, max(1, min(2000, int(limit)))],
+            [*params, size, (page - 1) * size],
         ).fetchall()
     finally:
         conn.close()
-    return {"scope": scope, "docs": [dict(row) for row in rows]}
+    return {
+        "scope": scope,
+        "docs": [dict(row) for row in rows],
+        "page": page,
+        "size": size,
+        "total": total,
+        "pages": max(1, (total + size - 1) // size),
+    }
 
 
 def scope_chunks(cfg: dict) -> dict[str, int]:
@@ -304,37 +487,85 @@ def chroma_items(
     name: str,
     limit: int = 20,
     offset: int = 0,
+    q: str = "",
+    item_id: str = "",
+    metadata: str | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if name not in _allowed_collections(cfg):
         raise ExplorerError(f"不认识的 collection: {name}")
     limit = max(1, min(200, int(limit)))
     offset = max(0, int(offset))
-    client = _chroma(cfg)
+    try:
+        client = _chroma(cfg)
+    except Exception as exc:  # noqa: BLE001
+        raise ExplorerError(f"无法打开 Chroma: {exc}") from exc
     try:
         collection = client.get_collection(name)
     except Exception as exc:  # noqa: BLE001
         raise ExplorerError(f"找不到 collection: {name}") from exc
 
-    try:
-        data = collection.get(limit=limit, offset=offset, include=["metadatas", "documents"])
-    except TypeError:
+    collection_scope = _collection_scope(name)
+    scope_name = collection_scope or schema_mod.scopes()[0]
+    filters: list[dict[str, Any]] = []
+    for field, value in _metadata_filters(
+        scope_name, metadata, allowed=_chroma_filter_fields()
+    ).items():
+        filters.append({field: value})
+    where = None
+    if len(filters) == 1:
+        where = filters[0]
+    elif filters:
+        where = {"$and": filters}
+    where_document = {"$contains": q} if q else None
+    ids = [item_id] if item_id else None
+    if q and collection_scope:
+        matched_ids = _sqlite_matching_chunk_ids(cfg, collection_scope, q)
+        if item_id:
+            matched_ids = [value for value in matched_ids if str(value) == str(item_id)]
+        ids = [str(value) for value in matched_ids] or ["__explorer_no_match__"]
+        where_document = None
+
+    def get_items(*, with_page: bool, with_content: bool) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "include": ["metadatas", "documents"] if with_content else [],
+            "where": where,
+            "where_document": where_document,
+            "ids": ids,
+        }
+        if with_page:
+            kwargs.update({"limit": limit, "offset": offset})
+        # Chroma 不同版本对空 None 参数和 include 的兼容性不同。
+        kwargs = {key: value for key, value in kwargs.items() if value is not None}
         try:
-            data = collection.get(limit=limit, offset=offset)
-        except Exception as exc:  # noqa: BLE001
-            raise ExplorerError(f"读取 collection 失败: {exc}") from exc
+            return collection.get(**kwargs)
+        except TypeError:
+            kwargs.pop("include", None)
+            return collection.get(**kwargs)
+
+    try:
+        data = get_items(with_page=True, with_content=True)
+        matched = get_items(with_page=False, with_content=False)
     except Exception as exc:  # noqa: BLE001
-        raise ExplorerError(f"读取 collection 失败: {exc}") from exc
+        detail = f"读取 collection 失败: {exc}"
+        if q:
+            detail += "；请确认当前 Chroma 版本支持文本过滤"
+        raise ExplorerError(detail) from exc
 
     ids = list(data.get("ids") or [])
     metas = list(data.get("metadatas") or [])
     docs = list(data.get("documents") or [])
+    fallback_docs = _sqlite_chunk_texts(cfg, scope_name, ids)
     items = []
     for index, item_id in enumerate(ids):
         items.append(
             {
                 "id": item_id,
                 "metadata": metas[index] if index < len(metas) else {},
-                "document": docs[index] if index < len(docs) else "",
+                "document": (
+                    docs[index]
+                    if index < len(docs) and docs[index]
+                    else fallback_docs.get(str(item_id), "")
+                ),
             }
         )
     return {
@@ -342,6 +573,7 @@ def chroma_items(
         "offset": offset,
         "limit": limit,
         "count": int(collection.count()),
+        "matched_count": len(matched.get("ids") or []),
         "items": items,
     }
 

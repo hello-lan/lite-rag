@@ -59,6 +59,30 @@ class PageCacheTests(unittest.TestCase):
         self.assertIn("开始向量化", response.text)
         self.assertIn("知识库健康", response.text)
 
+    def test_store_inspect_page_contains_trace_workbench(self) -> None:
+        response = self.client.get("/store-inspect")
+        self.assertEqual(response.status_code, 200)
+        for element_id in (
+            "inspect-scope",
+            "inspect-q",
+            "inspect-filters",
+            "inspect-context",
+            "panel-docs",
+            "panel-chunks",
+            "panel-vectors",
+            "inspector",
+            "inspector-body",
+        ):
+            self.assertIn(f'id="{element_id}"', response.text)
+        self.assertIn("只读数据工作台", response.text)
+        self.assertIn("筛选字段", response.text)
+        self.assertIn("向量条目", response.text)
+
+        matched = re.search(r"/static/js/store-inspect\.js\?v=([0-9a-f]+)", response.text)
+        self.assertIsNotNone(matched)
+        target = Path(__file__).resolve().parent.parent / "app/static/js/store-inspect.js"
+        self.assertEqual(matched.group(1), hashlib.sha256(target.read_bytes()).hexdigest()[:16])
+
 
 if __name__ == "__main__":
     unittest.main()

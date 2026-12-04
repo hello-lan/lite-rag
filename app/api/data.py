@@ -47,6 +47,10 @@ def build_data_router(state: AppState) -> APIRouter:
         doc_type: str = Query(default=""),
         stock_code: str = Query(default=""),
         source_doc_id: str = Query(default=""),
+        metadata: str = Query(default=""),
+        order: str = Query(default="id"),
+        direction: str = Query(default="asc"),
+        chunk_id: int | None = Query(default=None, ge=1),
     ) -> dict[str, Any]:
         return _guard(
             explorer.list_rows,
@@ -57,15 +61,34 @@ def build_data_router(state: AppState) -> APIRouter:
             doc_type=doc_type,
             stock_code=stock_code,
             source_doc_id=source_doc_id,
+            metadata=metadata,
+            order=order,
+            direction=direction,
+            chunk_id=chunk_id,
         )
 
     @router.get("/sqlite/docs")
     def sqlite_docs(
         scope: str = Query(...),
         q: str = Query(default=""),
-        limit: int = Query(default=500, ge=1, le=2000),
+        page: int = Query(default=1, ge=1),
+        size: int = Query(default=20, ge=1, le=200),
+        limit: int | None = Query(default=None, ge=1, le=2000),
+        doc_type: str = Query(default=""),
+        stock_code: str = Query(default=""),
+        metadata: str = Query(default=""),
     ) -> dict[str, Any]:
-        return _guard(explorer.list_docs, scope=scope, q=q, limit=limit)
+        effective_size = limit if limit is not None else size
+        return _guard(
+            explorer.list_docs,
+            scope=scope,
+            q=q,
+            page=page,
+            size=effective_size,
+            doc_type=doc_type,
+            stock_code=stock_code,
+            metadata=metadata,
+        )
 
     @router.get("/schema")
     def schema_detail() -> dict[str, Any]:
@@ -132,7 +155,18 @@ def build_data_router(state: AppState) -> APIRouter:
         name: str,
         limit: int = Query(default=20, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
+        q: str = Query(default=""),
+        id: str = Query(default=""),
+        metadata: str = Query(default=""),
     ) -> dict[str, Any]:
-        return _guard(explorer.chroma_items, name=name, limit=limit, offset=offset)
+        return _guard(
+            explorer.chroma_items,
+            name=name,
+            limit=limit,
+            offset=offset,
+            q=q,
+            item_id=id,
+            metadata=metadata,
+        )
 
     return router

@@ -2,145 +2,257 @@
 {% block title %}库内检视{% endblock %}
 
 {% block content %}
-<div class="page-head">
-  <div>
-    <h1>库内检视</h1>
-    <p>直接翻开库里已入库的数据：sqlite 里的文档与 chunk 原文、元信息，以及 Chroma 里的向量条目。只读，不会加载 embedding 模型。</p>
-  </div>
-  <div class="actions" style="margin: 0">
-    <a class="button-link" href="/docs" target="_blank" rel="noopener">检索 / 问答接口 ↗</a>
-  </div>
-</div>
-
-<div class="tabs" role="tablist">
-  <button class="tab active" type="button" data-tab="docs" role="tab" aria-selected="true">文档</button>
-  <button class="tab" type="button" data-tab="sqlite" role="tab" aria-selected="false">chunk</button>
-  <button class="tab" type="button" data-tab="chroma" role="tab" aria-selected="false">向量</button>
-</div>
-
-<section id="panel-docs">
-  <div class="card">
-    <div class="toolbar">
-      <div class="field">
-        <label for="doc-scope">scope</label>
-        <select id="doc-scope">
-          {% for scope in scopes_info %}
-          <option value="{{ scope.name }}">{{ scope.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field" style="flex: 1; min-width: 220px">
-        <label for="doc-q">关键词（标题 / 文件名）</label>
-        <input id="doc-q" type="text" placeholder="例如 分众传媒">
-      </div>
-      <button class="primary" type="button" id="doc-search">查询</button>
-    </div>
-    <div class="muted small" id="doc-hint"></div>
-  </div>
-
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>文档</th><th>doc_type</th><th>公司</th><th class="num">chunk 数</th><th>chunk 区间</th><th></th></tr>
-      </thead>
-      <tbody id="doc-rows">
-        <tr><td colspan="6" class="empty">加载中…</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section id="panel-sqlite" class="hidden">
-  <div class="card">
-    <div class="toolbar">
-      <div class="field">
-        <label for="scope">scope</label>
-        <select id="scope">
-          {% for scope in scopes_info %}
-          <option value="{{ scope.name }}">{{ scope.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="doc_type">doc_type</label>
-        <select id="doc_type"><option value="">全部</option></select>
-      </div>
-      <div class="field">
-        <label for="stock_code">股票代码</label>
-        <input id="stock_code" type="text" maxlength="6" placeholder="6 位代码">
-      </div>
-      <div class="field" style="flex: 1; min-width: 220px">
-        <label for="q">关键词（原文 / 标题 / 文件名）</label>
-        <input id="q" type="text" placeholder="例如 毛利率">
-      </div>
-      <div class="field" style="max-width: 110px">
-        <label for="size">每页</label>
-        <input id="size" type="number" min="1" max="200" value="50">
-      </div>
-      <button class="primary" type="button" id="search">查询</button>
-    </div>
-    <div class="chip-row" id="active-filters"></div>
-    <div class="muted small" id="sqlite-hint"></div>
-  </div>
-
-  <div class="table-wrap">
-    <table>
-      <thead id="sqlite-head"></thead>
-      <tbody id="sqlite-rows">
-        <tr><td class="empty">加载中…</td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="actions">
-    <button type="button" id="prev">上一页</button>
-    <span class="muted small" id="page-info">-</span>
-    <button type="button" id="next">下一页</button>
-  </div>
-</section>
-
-<section id="panel-chroma" class="hidden">
-  <div class="grid chroma-layout">
-    <div class="card" style="margin: 0">
-      <h2>collection <span class="hint" id="chroma-path"></span></h2>
-      <div id="collection-list" class="muted small">加载中…</div>
-    </div>
+<div class="inspect-page">
+  <header class="page-head inspect-page-head">
     <div>
-      <div class="card">
-        <div class="toolbar" style="margin: 0">
-          <div class="field" style="flex: 1">
-            <label>当前 collection</label>
-            <div id="collection-title" class="muted small">未选择</div>
-          </div>
-          <button type="button" id="chroma-refresh">刷新</button>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>id</th><th>元信息</th><th>文本</th></tr></thead>
-          <tbody id="chroma-rows">
-            <tr><td colspan="3" class="empty">先在左侧选择一个 collection</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="actions">
-        <button type="button" id="chroma-prev">上一页</button>
-        <span class="muted small" id="chroma-page-info">-</span>
-        <button type="button" id="chroma-next">下一页</button>
-      </div>
+      <div class="eyebrow">只读数据工作台</div>
+      <h1>库内检视</h1>
+      <p>沿着文档、chunk 和向量核对同一条数据。浏览过程不会加载 embedding 模型。</p>
     </div>
-  </div>
-</section>
+    <div class="actions inspect-page-actions">
+      <a class="button-link" href="/docs" target="_blank" rel="noopener">接口文档</a>
+      <button type="button" id="inspect-refresh">刷新状态</button>
+    </div>
+  </header>
 
-<div id="detail" class="detail-modal hidden">
-  <div class="panel">
-    <div class="panel-head">
-      <span id="detail-title">详情</span>
-      <button type="button" id="detail-close">关闭</button>
+  <section class="inspect-overview" aria-label="知识库数据概览">
+    <div class="inspect-scope">
+      <div>
+        <span class="inspect-kicker">当前知识库</span>
+        <h2 id="scope-title">正在读取…</h2>
+      </div>
+      <label class="inspect-scope-select" for="inspect-scope">
+        <span class="sr-only">切换知识库</span>
+        <select id="inspect-scope">
+          {% for scope in scopes_info %}
+          <option value="{{ scope.name }}">{{ scope.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div id="inspect-status" class="inspect-status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span>正在读取库状态</span>
+      </div>
     </div>
-    <div class="panel-body" id="detail-body"></div>
+
+    <div class="inspect-metrics">
+      <article>
+        <span>文档</span>
+        <strong id="metric-docs">—</strong>
+        <small>已入库源文件</small>
+      </article>
+      <article>
+        <span>chunk</span>
+        <strong id="metric-chunks">—</strong>
+        <small>可浏览文本片段</small>
+      </article>
+      <article>
+        <span>向量</span>
+        <strong id="metric-vectors">—</strong>
+        <small id="metric-vector-note">正在核对 collection</small>
+      </article>
+      <article>
+        <span>Embedding</span>
+        <strong id="metric-model">—</strong>
+        <small>仅读取索引记录</small>
+      </article>
+    </div>
+  </section>
+
+  <div id="inspect-global-error" class="notice err hidden" role="alert"></div>
+
+  <section class="inspect-query-card" aria-label="搜索与筛选">
+    <div class="inspect-query-main">
+      <label class="inspect-search" for="inspect-q">
+        <span class="sr-only">搜索库内数据</span>
+        <span class="inspect-search-mark" aria-hidden="true"></span>
+        <input id="inspect-q" type="search" placeholder="搜索标题、文件名、正文…" autocomplete="off">
+      </label>
+      <button class="primary" id="inspect-search" type="button">查询</button>
+      <button id="inspect-clear" type="button">清除</button>
+    </div>
+
+    <details class="inspect-filter-panel" id="inspect-filter-panel">
+      <summary>
+        <span>筛选字段</span>
+        <span id="filter-count" class="badge">0</span>
+        <span class="inspect-filter-summary">按当前知识库字段组合筛选</span>
+      </summary>
+      <div class="inspect-filter-grid" id="inspect-filters"></div>
+    </details>
+    <div class="chip-row inspect-active-filters" id="active-filters"></div>
+  </section>
+
+  <div class="inspect-context hidden" id="inspect-context" aria-live="polite"></div>
+
+  <div class="tabs inspect-tabs" role="tablist" aria-label="库内数据类型">
+    <button class="tab active" type="button" id="tab-docs" data-view="docs"
+      role="tab" aria-controls="panel-docs" aria-selected="true">文档</button>
+    <button class="tab" type="button" id="tab-chunks" data-view="chunks"
+      role="tab" aria-controls="panel-chunks" aria-selected="false">chunk</button>
+    <button class="tab" type="button" id="tab-vectors" data-view="vectors"
+      role="tab" aria-controls="panel-vectors" aria-selected="false">向量</button>
+  </div>
+
+  <div class="inspect-workspace">
+    <main class="inspect-results">
+      <section id="panel-docs" role="tabpanel" aria-labelledby="tab-docs">
+        <div class="inspect-result-head">
+          <div>
+            <h2>文档索引</h2>
+            <p id="doc-hint" class="muted small">正在读取文档…</p>
+          </div>
+          <label class="inspect-page-size" for="doc-size">
+            <span>每页</span>
+            <select id="doc-size">
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-wrap inspect-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>文档</th>
+                <th>公司 / 主题</th>
+                <th>类型</th>
+                <th class="num">chunk</th>
+                <th>范围</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="doc-rows">
+              <tr><td colspan="6" class="empty">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <footer class="inspect-pagination">
+          <button type="button" id="doc-prev">上一页</button>
+          <span class="muted small" id="doc-page-info">—</span>
+          <button type="button" id="doc-next">下一页</button>
+        </footer>
+      </section>
+
+      <section id="panel-chunks" class="hidden" role="tabpanel" aria-labelledby="tab-chunks">
+        <div class="inspect-result-head">
+          <div>
+            <h2>chunk 原文</h2>
+            <p id="sqlite-hint" class="muted small">正在读取 chunk…</p>
+          </div>
+          <label class="inspect-page-size" for="chunk-size">
+            <span>每页</span>
+            <select id="chunk-size">
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-wrap inspect-table-wrap">
+          <table class="inspect-chunk-table">
+            <thead>
+              <tr>
+                <th>chunk</th>
+                <th>文档 / 标题</th>
+                <th>定位</th>
+                <th>原文预览</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="sqlite-rows">
+              <tr><td colspan="5" class="empty">加载中…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <footer class="inspect-pagination">
+          <button type="button" id="chunk-prev">上一页</button>
+          <span class="muted small" id="chunk-page-info">—</span>
+          <button type="button" id="chunk-next">下一页</button>
+        </footer>
+      </section>
+
+      <section id="panel-vectors" class="hidden" role="tabpanel" aria-labelledby="tab-vectors">
+        <div class="inspect-result-head inspect-vector-head">
+          <div>
+            <h2>向量条目</h2>
+            <p id="chroma-hint" class="muted small">正在读取 Chroma…</p>
+          </div>
+          <div class="inspect-vector-controls">
+            <label class="inspect-collection-select" for="collection-select">
+              <span>collection</span>
+              <select id="collection-select">
+                <option value="">正在读取…</option>
+              </select>
+            </label>
+            <label class="inspect-page-size" for="chroma-size">
+              <span>每页</span>
+              <select id="chroma-size">
+                <option value="20">20</option>
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="inspect-vector-path">
+          <span class="mono" id="chroma-path"></span>
+          <button type="button" id="chroma-refresh">重新读取</button>
+        </div>
+        <div class="table-wrap inspect-table-wrap">
+          <table class="inspect-vector-table">
+            <thead>
+              <tr>
+                <th>向量 ID</th>
+                <th>来源与元数据</th>
+                <th>文本</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="chroma-rows">
+              <tr><td colspan="4" class="empty">正在读取 collection…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <footer class="inspect-pagination">
+          <button type="button" id="chroma-prev">上一页</button>
+          <span class="muted small" id="chroma-page-info">—</span>
+          <button type="button" id="chroma-next">下一页</button>
+        </footer>
+      </section>
+    </main>
+
+    <aside class="inspect-inspector" id="inspector" aria-labelledby="inspector-title">
+      <div class="inspect-inspector-empty" id="inspector-empty">
+        <span class="inspect-empty-mark" aria-hidden="true"></span>
+        <h2>选择一条数据</h2>
+        <p>点击文档、chunk 或向量，在这里查看原文和元数据，并继续追踪关联层级。</p>
+      </div>
+      <div class="inspect-inspector-content hidden" id="inspector-content">
+        <header class="inspect-inspector-head">
+          <div>
+            <span class="inspect-kicker" id="inspector-kind">详情</span>
+            <h2 id="inspector-title" tabindex="-1">详情</h2>
+            <p id="inspector-subtitle"></p>
+          </div>
+          <button type="button" id="inspector-close" aria-label="关闭详情">关闭</button>
+        </header>
+        <div class="inspect-inspector-actions" id="inspector-actions"></div>
+        <div class="inspect-inspector-tabs hidden" id="inspector-tabs" role="tablist">
+          <button type="button" class="active" data-inspector-tab="text" role="tab">原文</button>
+          <button type="button" data-inspector-tab="meta" role="tab">元数据</button>
+          <button type="button" data-inspector-tab="trace" role="tab">关联</button>
+        </div>
+        <div class="inspect-inspector-body" id="inspector-body"></div>
+      </div>
+    </aside>
   </div>
 </div>
+
+<button class="inspect-inspector-backdrop hidden" id="inspector-backdrop" type="button"
+  aria-label="关闭详情"></button>
+<script id="store-inspect-scopes" type="application/json">{{ scopes_info|tojson }}</script>
 {% endblock %}
 
 {% block scripts %}

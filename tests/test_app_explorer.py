@@ -42,6 +42,7 @@ class ExplorerTests(unittest.TestCase):
                     "stock_name": "分众传媒",
                     "stock_code": "002027",
                     "period": "2023",
+                    "section": "mda",
                 }
             )
             insert_chunks(
@@ -144,6 +145,38 @@ class ExplorerTests(unittest.TestCase):
         empty = explorer.list_rows(self.cfg, scope="financial_report", stock_code="600519")
         self.assertEqual(empty["total"], 0)
 
+    def test_list_rows_metadata_filter_and_chunk_order(self) -> None:
+        data = explorer.list_rows(
+            self.cfg,
+            scope="financial_report",
+            metadata={"period": "2023", "section": "mda"},
+            q="毛利率",
+            order="chunk_idx",
+            direction="desc",
+        )
+        self.assertEqual(data["total"], 1)
+        self.assertIn("毛利率", data["rows"][0]["chunk_text"])
+
+    def test_list_rows_rejects_unknown_metadata_and_bad_order(self) -> None:
+        with self.assertRaises(explorer.ExplorerError):
+            explorer.list_rows(
+                self.cfg,
+                scope="financial_report",
+                metadata={"chunk_text": "毛利率"},
+            )
+        with self.assertRaises(explorer.ExplorerError):
+            explorer.list_rows(
+                self.cfg,
+                scope="financial_report",
+                metadata='{"unknown":"value"}',
+            )
+        with self.assertRaises(explorer.ExplorerError):
+            explorer.list_rows(
+                self.cfg,
+                scope="financial_report",
+                order="created_at",
+            )
+
     def test_list_rows_rejects_unknown_scope(self) -> None:
         with self.assertRaises(explorer.ExplorerError):
             explorer.list_rows(self.cfg, scope="chunks")
@@ -151,9 +184,31 @@ class ExplorerTests(unittest.TestCase):
     def test_list_docs_aggregates(self) -> None:
         data = explorer.list_docs(self.cfg, scope="financial_report")
         self.assertEqual(len(data["docs"]), 1)
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["pages"], 1)
         doc = data["docs"][0]
         self.assertEqual(doc["chunks"], 2)
         self.assertEqual(doc["stock_code"], "002027")
+
+    def test_list_docs_paginates_and_filters_metadata(self) -> None:
+        first = explorer.list_docs(self.cfg, scope="financial_report", page=1, size=1)
+        second = explorer.list_docs(self.cfg, scope="financial_report", page=2, size=1)
+        self.assertEqual(first["total"], 1)
+        self.assertEqual(len(first["docs"]), 1)
+        self.assertEqual(second["docs"], [])
+
+        matched = explorer.list_docs(
+            self.cfg,
+            scope="financial_report",
+            metadata={"stock_code": "002027"},
+        )
+        self.assertEqual(matched["total"], 1)
+        empty = explorer.list_docs(
+            self.cfg,
+            scope="financial_report",
+            metadata={"stock_code": "600519"},
+        )
+        self.assertEqual(empty["total"], 0)
 
     def test_scope_chunks(self) -> None:
         counts = explorer.scope_chunks(self.cfg)
@@ -180,6 +235,88 @@ class ExplorerTests(unittest.TestCase):
     def test_chroma_items_rejects_unknown_collection(self) -> None:
         with self.assertRaises(explorer.ExplorerError):
             explorer.chroma_items(self.cfg, name="../../etc/passwd")
+
+    def test_chroma_items_applies_text_metadata_and_id_filters(self) -> None:
+        calls = []
+        first_row = explorer.list_rows(
+            self.cfg, scope="financial_report", page=1, size=1
+        )["rows"][0]
+
+        class FakeCollection:
+            def get(self, **kwargs):
+                calls.append(kwargs)
+                return {
+                    "ids": [str(first_row["id"])],
+                    "metadatas": [{"doc_type": "filing", "source_doc_id": "doc-filing"}],
+                    "documents": [first_row["chunk_text"]],
+                }
+
+            def count(self):
+                return 2
+
+        class FakeClient:
+            def get_collection(self, name):
+                self.name = name
+                return FakeCollection()
+
+        with (
+            mock.patch.object(explorer, "_allowed_collections", return_value={"financial_report"}),
+            mock.patch.object(explorer, "_chroma", return_value=FakeClient()),
+        ):
+            data = explorer.chroma_items(
+                self.cfg,
+                name="financial_report",
+                q="毛利率",
+                item_id=str(first_row["id"]),
+                metadata={"doc_type": "filing", "source_doc_id": "doc-filing"},
+            )
+
+        self.assertEqual(data["matched_count"], 1)
+        self.assertEqual(data["items"][0]["id"], str(first_row["id"]))
+        page_call = calls[0]
+        self.assertNotIn("where_document", page_call)
+        self.assertEqual(page_call["ids"], [str(first_row["id"])])
+        self.assertEqual(
+            page_call["where"],
+            {
+                "$and": [
+                    {"doc_type": "filing"},
+                    {"source_doc_id": "doc-filing"},
+                ]
+            },
+        )
+
+    def test_chroma_items_backfills_missing_document_from_sqlite(self) -> None:
+        first_row = explorer.list_rows(
+            self.cfg, scope="financial_report", page=1, size=1
+        )["rows"][0]
+
+        class FakeCollection:
+            def get(self, **kwargs):
+                return {
+                    "ids": [str(first_row["id"])],
+                    "metadatas": [{"doc_type": "filing"}],
+                    "documents": [""],
+                }
+
+            def count(self):
+                return 1
+
+        class FakeClient:
+            def get_collection(self, name):
+                return FakeCollection()
+
+        with (
+            mock.patch.object(explorer, "_allowed_collections", return_value={"financial_report"}),
+            mock.patch.object(explorer, "_chroma", return_value=FakeClient()),
+        ):
+            data = explorer.chroma_items(
+                self.cfg,
+                name="financial_report",
+                item_id=str(first_row["id"]),
+            )
+
+        self.assertEqual(data["items"][0]["document"], first_row["chunk_text"])
 
 
 if __name__ == "__main__":
