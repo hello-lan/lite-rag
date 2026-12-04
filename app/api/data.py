@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.deps import AppState
 from app.schemas import SCOPE_MODELS, models_stale
-from app.services import explorer
+from app.services import explorer, overview as overview_service
 from lite_rag import schema as schema_mod
 from lite_rag.config import resolve_path
 
@@ -33,6 +33,19 @@ def build_data_router(state: AppState) -> APIRouter:
     @router.get("/stats")
     def stats() -> dict[str, Any]:
         return _guard(explorer.overview)
+
+    @router.get("/overview")
+    def overview(refresh: bool = Query(default=False)) -> dict[str, Any]:
+        """成果概览专用聚合；单类数据不可用时仍返回其余内容。"""
+        try:
+            recent_runs = state.jobs.history(limit=5)
+        except Exception:  # noqa: BLE001 - 运行记录失败不应拖垮成果页
+            recent_runs = []
+        return overview_service.summary(
+            state.cfg,
+            refresh=refresh,
+            recent_runs=recent_runs,
+        )
 
     @router.get("/sqlite/stats")
     def sqlite_stats() -> dict[str, Any]:

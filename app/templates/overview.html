@@ -2,113 +2,114 @@
 {% block title %}概览{% endblock %}
 
 {% block content %}
-<div class="page-head">
+<div class="page-head ov-page-head">
   <div>
+    <div class="eyebrow">知识库建设成果</div>
     <h1>概览</h1>
-    <p>从 PDF 到可检索知识库：看清当前卡在哪一步，以及下一步该做什么。</p>
+    <p id="overview-updated">正在读取最新建设成果…</p>
   </div>
   <div class="actions" style="margin: 0">
-    <button id="refresh" type="button">刷新</button>
+    <button id="refresh" type="button">刷新数据</button>
   </div>
 </div>
 
-<section class="card cockpit" aria-live="polite">
-  <div class="cockpit-head">
+<div id="overview-error" class="notice err hidden" role="alert"></div>
+<div id="overview-warning" class="notice warn hidden" role="status"></div>
+
+<section class="card ov-hero" aria-labelledby="outcome-title">
+  <div class="ov-hero-main">
+    <div class="ov-status-line">
+      <span id="outcome-status" class="badge">正在汇总</span>
+      <span id="outcome-status-detail" class="muted small"></span>
+    </div>
+    <h2 id="outcome-title">正在读取知识库资产…</h2>
+    <p id="outcome-subtitle" class="ov-hero-copy">
+      这里将展示已建成的知识库、内容覆盖和源语料建设进度。
+    </p>
+
+    <div id="hero-metrics" class="ov-metrics" aria-live="polite">
+      <div class="ov-skeleton ov-skeleton-stat"></div>
+      <div class="ov-skeleton ov-skeleton-stat"></div>
+      <div class="ov-skeleton ov-skeleton-stat"></div>
+      <div class="ov-skeleton ov-skeleton-stat"></div>
+    </div>
+
+    <div class="ov-build-progress">
+      <div class="ov-progress-head">
+        <div>
+          <b>源语料建设进度</b>
+          <span id="source-progress-label" class="muted small">读取中…</span>
+        </div>
+        <strong id="source-progress-percent">—</strong>
+      </div>
+      <div
+        id="source-progress-track"
+        class="ov-progress-track"
+        role="progressbar"
+        aria-label="源语料入库进度"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      >
+        <span id="source-progress-bar"></span>
+      </div>
+      <p id="source-progress-detail" class="ov-progress-note"></p>
+    </div>
+  </div>
+
+  <aside class="ov-next" aria-labelledby="next-action-title">
+    <div class="ov-next-kicker">下一步</div>
+    <h3 id="next-action-title">正在判断建设状态</h3>
+    <p id="next-action-reason">完成后将显示最值得处理的动作。</p>
+    <a id="next-action-link" class="ov-next-link hidden" href="/index-build">继续建设</a>
+    <div id="overview-todos" class="ov-todos"></div>
+  </aside>
+</section>
+
+<section class="card ov-section" aria-labelledby="asset-title">
+  <div class="ov-section-head">
     <div>
-      <h2>流水线状态</h2>
-      <p class="muted small" id="cockpit-time">加载中…</p>
+      <h2 id="asset-title">知识库资产</h2>
+      <p>按知识库和内容类型查看已经沉淀了什么；数量为 0 的类型会保留，方便发现覆盖缺口。</p>
     </div>
-    <div id="next-step" class="next-step"></div>
+    <a href="/store-inspect">查看库内明细</a>
   </div>
-  <div class="stage-track" id="stage-track">
-    <div class="skeleton-row"></div>
+  <div id="scope-overview-grid" class="ov-scope-grid" aria-live="polite">
+    <div class="ov-skeleton ov-skeleton-card"></div>
+    <div class="ov-skeleton ov-skeleton-card"></div>
+    <div class="ov-skeleton ov-skeleton-card"></div>
   </div>
 </section>
 
-<div class="grid cols-2">
-  <section class="card">
-    <h2>待处理 <span class="hint" id="todo-hint"></span></h2>
-    <div id="todo-list" class="todo-list">
-      <div class="skeleton-row"></div>
+<div class="ov-lower">
+  <section class="card ov-section ov-workflow" aria-labelledby="workflow-title">
+    <div class="ov-section-head">
+      <div>
+        <h2 id="workflow-title">建设链路</h2>
+        <p>从结构定义到检索验证，保持结果可解释。</p>
+      </div>
+      <span id="workflow-state" class="badge"></span>
+    </div>
+    <div id="workflow-stages" class="ov-stage-list">
+      <div class="ov-skeleton ov-skeleton-row"></div>
+      <div class="ov-skeleton ov-skeleton-row"></div>
     </div>
   </section>
 
-  <section class="card">
-    <h2>知识库概览</h2>
-    <div id="summary" class="grid cols-2">
-      <div class="skeleton-row"></div>
+  <section class="card ov-section ov-recent" aria-labelledby="recent-title">
+    <div class="ov-section-head">
+      <div>
+        <h2 id="recent-title">最近建设记录</h2>
+        <p>最近 5 次采料、切分和入库活动。</p>
+      </div>
+      <a href="/index-build">查看全部</a>
     </div>
-    <div id="corpus-info" class="corpus-info muted small"></div>
+    <div id="recent-runs" class="ov-run-list">
+      <div class="ov-skeleton ov-skeleton-row"></div>
+      <div class="ov-skeleton ov-skeleton-row"></div>
+    </div>
   </section>
 </div>
-
-<details class="card detail-card">
-  <summary>知识库明细<span class="hint">sqlite 表、BM25、Chroma、语料路径</span></summary>
-
-  <div class="detail-body">
-    <h3>sqlite chunk 表 <span class="hint" id="db-path"></span></h3>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>scope</th>
-            <th>表名</th>
-            <th class="num">chunk 数</th>
-            <th class="num">文档数</th>
-            <th>doc_type 分布</th>
-          </tr>
-        </thead>
-        <tbody id="scope-rows">
-          <tr><td colspan="5" class="empty">加载中…</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="grid cols-2">
-      <div>
-        <h3>BM25 索引</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>scope</th><th>文件</th><th class="num">大小</th><th>状态</th></tr>
-            </thead>
-            <tbody id="bm25-rows">
-              <tr><td colspan="4" class="empty">加载中…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div>
-        <h3>Chroma collection <span class="hint" id="chroma-path"></span></h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>collection</th><th>doc_type</th><th class="num">向量条数</th><th>来源</th></tr>
-            </thead>
-            <tbody id="chroma-rows">
-              <tr><td colspan="4" class="empty">加载中…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </div>
-</details>
-
-<section class="card">
-  <h2>最近任务 <span class="hint">本次服务进程内；历史记录在 data/runs/index.jsonl</span></h2>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>任务</th><th>类型</th><th>状态</th><th>进度</th><th>耗时</th><th>开始</th><th></th></tr>
-      </thead>
-      <tbody id="job-rows">
-        <tr><td colspan="7" class="empty">加载中…</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
 {% endblock %}
 
 {% block scripts %}

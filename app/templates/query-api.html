@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+{% block title %}查询接口{% endblock %}
+
+{% block content %}
+<div class="page-head api-page-head">
+  <div>
+    <div class="eyebrow">外部服务接入</div>
+    <h1>查询接口</h1>
+    <p>供其他服务检索知识库，或直接获取带来源片段的 RAG 回答。接口使用 JSON 请求与响应。</p>
+  </div>
+  <div class="api-page-badges">
+    <span class="badge">POST</span>
+    <span class="badge">application/json</span>
+  </div>
+</div>
+
+{% if query_api.models_stale %}
+<div class="notice warn">
+  <b>查询接口配置已变化。</b>
+  本页只展示服务启动时实际生效的字段；请重启服务后再使用新增或修改的字段。
+</div>
+{% endif %}
+
+<section class="api-base-card" aria-labelledby="api-base-title">
+  <div class="api-base-copy">
+    <span class="eyebrow">BASE URL</span>
+    <h2 id="api-base-title">服务地址</h2>
+    <p>代码示例会使用这里的地址。在线调试默认只请求当前服务。</p>
+  </div>
+  <div class="api-base-control">
+    <label class="sr-only" for="api-base-url">Base URL</label>
+    <div class="api-input-action">
+      <input id="api-base-url" class="mono" type="url" spellcheck="false" autocomplete="off">
+      <button id="api-copy-base" type="button">复制</button>
+    </div>
+    <div class="api-runtime-line">
+      <span id="api-health" class="badge">检查服务中</span>
+      <span id="api-default-output" class="muted small"></span>
+      <span class="muted small">当前接口未启用鉴权，请仅在受控网络中使用。</span>
+    </div>
+  </div>
+</section>
+
+<div id="api-layout" class="api-layout">
+  <div class="api-doc-column">
+    <section class="card api-contract" aria-labelledby="api-contract-title">
+      <div class="api-section-head">
+        <div>
+          <span class="eyebrow">REQUEST</span>
+          <h2 id="api-contract-title">请求协议</h2>
+        </div>
+        <span class="muted small">字段由当前知识库定义生成</span>
+      </div>
+
+      <div id="api-scope-tabs" class="tabs api-scope-tabs" role="tablist" aria-label="知识库范围">
+        {% for scope in query_api.scopes %}
+        <button
+          class="tab{% if loop.first %} active{% endif %}"
+          type="button"
+          role="tab"
+          data-scope="{{ scope.name }}"
+          aria-selected="{{ 'true' if loop.first else 'false' }}"
+        >{{ scope.label }}</button>
+        {% endfor %}
+      </div>
+
+      <div id="api-operation-tabs" class="api-operation-tabs" role="tablist" aria-label="接口类型">
+        <button class="active" type="button" role="tab" data-operation="query" aria-selected="true">
+          <b>POST</b>
+          <span>生成回答</span>
+          <small>只取命中、只取回答，或两者都返回</small>
+        </button>
+        <button type="button" role="tab" data-operation="retrieve" aria-selected="false">
+          <b>POST</b>
+          <span>仅检索</span>
+          <small>只返回命中的 chunk，不调用大模型</small>
+        </button>
+      </div>
+
+      <div class="api-endpoint">
+        <span class="api-method">POST</span>
+        <code id="api-endpoint-path">{{ query_api.scopes[0].query_path if query_api.scopes else "/financial_report/query" }}</code>
+        <span id="api-endpoint-note" class="muted small"></span>
+      </div>
+
+      <h3 class="api-subhead">请求字段</h3>
+      <div class="table-wrap">
+        <table class="api-field-table">
+          <thead>
+            <tr>
+              <th>字段</th>
+              <th>类型</th>
+              <th>必填</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody id="api-request-field-rows">
+            <tr><td colspan="4" class="empty">正在生成字段说明…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="api-note-grid">
+        <div>
+          <h3 class="api-subhead">默认行为</h3>
+          <p class="muted small">
+            <code>mode</code> 和 <code>top_k</code> 留空时采用 <code>config.yaml</code>。
+            <code>query</code> 的 <code>output</code> 留空时，
+            <span id="api-output-default-copy">按服务配置选择返回内容</span>。
+          </p>
+        </div>
+        <div>
+          <h3 class="api-subhead">命中字段</h3>
+          <div id="api-hit-fields-doc" class="chip-row"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card api-response-contract" aria-labelledby="api-response-title">
+      <div class="api-section-head">
+        <div>
+          <span class="eyebrow">RESPONSE</span>
+          <h2 id="api-response-title">返回与错误</h2>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>字段</th><th>类型</th><th>说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>question</code></td><td>string</td><td>本次查询的问题。</td></tr>
+            <tr><td><code>collection</code></td><td>string</td><td>由请求路径决定的语料范围。</td></tr>
+            <tr><td><code>mode</code></td><td>string</td><td>实际使用的检索模式。</td></tr>
+            <tr id="api-output-field-row"><td><code>output</code></td><td>string</td><td>实际返回内容：<code>hits</code>、<code>answer</code> 或 <code>both</code>。</td></tr>
+            <tr><td><code>hits</code></td><td>object[]</td><td>命中片段。选择只返回回答时可能不出现。</td></tr>
+            <tr id="api-answer-field-row"><td><code>answer</code></td><td>string</td><td>根据命中的材料生成的回答。只选择检索时不出现。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="api-status-grid">
+        <div><b>200</b><span>请求成功</span></div>
+        <div><b>400</b><span>检索执行或配置错误</span></div>
+        <div><b>422</b><span>字段、格式或范围校验失败</span></div>
+        <div><b>502</b><span>大模型回答失败，可能仍带 hits</span></div>
+        <div><b>503</b><span>知识库正在入库，稍后重试</span></div>
+      </div>
+    </section>
+
+    <section class="card api-example-card" aria-labelledby="api-example-title">
+      <div class="api-section-head">
+        <div>
+          <span class="eyebrow">EXAMPLE</span>
+          <h2 id="api-example-title">调用示例</h2>
+        </div>
+        <button id="api-copy-code" type="button">复制代码</button>
+      </div>
+      <div id="api-code-tabs" class="tabs api-code-tabs" role="tablist" aria-label="代码语言">
+        <button class="tab active" type="button" role="tab" data-language="curl" aria-selected="true">cURL</button>
+        <button class="tab" type="button" role="tab" data-language="python" aria-selected="false">Python</button>
+        <button class="tab" type="button" role="tab" data-language="javascript" aria-selected="false">JavaScript</button>
+      </div>
+      <pre id="api-code-sample" class="api-code-sample"></pre>
+      <p id="api-code-hint" class="muted small"></p>
+    </section>
+  </div>
+
+  <aside id="api-debug-card" class="api-debug-card" aria-labelledby="api-debug-title">
+    <div class="api-debug-head">
+      <div>
+        <span class="eyebrow">PLAYGROUND</span>
+        <h2 id="api-debug-title">在线调试</h2>
+      </div>
+      <span class="badge ok">真实请求</span>
+    </div>
+
+    <form id="api-debug-form">
+      <div class="form-grid api-debug-grid">
+        <div class="field">
+          <label for="api-debug-scope">知识库</label>
+          <select id="api-debug-scope">
+            {% for scope in query_api.scopes %}
+            <option value="{{ scope.name }}">{{ scope.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="api-debug-operation">接口</label>
+          <select id="api-debug-operation">
+            <option value="query">query · 生成回答</option>
+            <option value="retrieve">retrieve · 仅检索</option>
+          </select>
+        </div>
+        <div class="field full">
+          <label for="api-question">问题</label>
+          <textarea id="api-question" rows="3" placeholder="例如：2025 年毛利率是多少？" required></textarea>
+        </div>
+      </div>
+
+      <details class="api-advanced" open>
+        <summary>高级参数</summary>
+        <div class="form-grid api-debug-grid">
+          <div class="field">
+            <label for="api-debug-mode">检索模式</label>
+            <select id="api-debug-mode">
+              <option value="">使用服务默认</option>
+              {% for mode in query_api.modes %}
+              <option value="{{ mode.value }}">{{ mode.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="api-debug-top-k">返回条数</label>
+            <input id="api-debug-top-k" type="number" min="1" step="1" placeholder="使用服务默认">
+          </div>
+          <div class="field full" id="api-output-control">
+            <label for="api-debug-output">返回内容</label>
+            <select id="api-debug-output">
+              <option value="">使用服务默认</option>
+              {% for output in query_api.outputs %}
+              <option value="{{ output.value }}">{{ output.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      </details>
+
+      <details class="api-advanced">
+        <summary>筛选条件 <span id="api-filter-count" class="hint">未设置</span></summary>
+        <div id="api-filter-fields" class="form-grid api-debug-grid"></div>
+      </details>
+
+      <details class="api-advanced">
+        <summary>命中字段 <span class="hint">不选则返回全部</span></summary>
+        <div id="api-hit-fields" class="api-check-grid"></div>
+      </details>
+
+      <div class="actions api-debug-actions">
+        <button id="api-send" class="primary" type="submit">发送请求</button>
+        <button id="api-reset" type="button">重置参数</button>
+      </div>
+    </form>
+
+    <details class="api-preview" open>
+      <summary>请求预览</summary>
+      <pre id="api-request-preview" class="api-code-sample"></pre>
+    </details>
+
+    <div id="api-error" class="notice err hidden" role="alert"></div>
+
+    <section id="api-response" class="api-response hidden" aria-live="polite">
+      <div class="api-response-head">
+        <div>
+          <span id="api-response-status" class="badge">HTTP 200</span>
+          <span id="api-response-time" class="muted small"></span>
+        </div>
+        <button id="api-copy-response" type="button">复制 JSON</button>
+      </div>
+      <div id="api-response-answer-wrap" class="api-answer hidden">
+        <b>回答</b>
+        <pre id="api-response-answer"></pre>
+      </div>
+      <div id="api-response-hits-wrap" class="api-hits">
+        <b id="api-response-hits-title">命中</b>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>#</th><th>分数</th><th>来源</th><th>片段</th></tr></thead>
+            <tbody id="api-response-hits">
+              <tr><td colspan="4" class="empty">还没有命中</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <details class="api-raw">
+        <summary>原始 JSON</summary>
+        <pre id="api-response-raw"></pre>
+      </details>
+    </section>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script id="query-api-data" type="application/json">{{ query_api | tojson }}</script>
+<script src="{{ static_url('/static/js/query-api.js') }}"></script>
+{% endblock %}

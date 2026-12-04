@@ -432,7 +432,10 @@ def chroma_collections(cfg: dict) -> dict[str, Any]:
     path = resolve_path(cfg, cfg["paths"]["chroma_dir"])
     if not path.is_dir():
         return {"path": str(path), "collections": []}
-    client = _chroma(cfg)
+    try:
+        client = _chroma(cfg)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        raise ExplorerError(f"打开 Chroma 失败: {exc}") from exc
     reverse: dict[str, list[str]] = {}
     try:
         mapping = collection_map(cfg)

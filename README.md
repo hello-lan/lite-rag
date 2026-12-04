@@ -275,7 +275,7 @@ python main.py serve --host 127.0.0.1 --port 8100
 
 `POST /investor_materials/retrieve` 和 `POST /investor_materials/query` 只查投资者材料。可选筛选是 `doc_type`、`stock_name`、`stock_code` 和 `year`。`doc_type` 是 `ir_qa`、`ir_activities`、`research`、`news`。
 
-`question` 必填且不能为空白。`mode` 只能是 `hybrid`、`bm25` 或 `vector`，`top_k` 必须是大于 0 的整数。不传时分别使用 `retrieval.mode` 和 `retrieval.top_k`。字段说明见 `http://127.0.0.1:8100/docs`。`GET /health` 返回服务是否在运行，以及库文件是否存在。
+`question` 必填且不能为空白。`mode` 只能是 `hybrid`、`bm25` 或 `vector`，`top_k` 必须是大于 0 的整数。不传时分别使用 `retrieval.mode` 和 `retrieval.top_k`。管理台侧边栏「查询接口」页提供字段说明、代码示例和在线调试；FastAPI 自带的完整路由文档仍在 `/docs` 可直接访问。`GET /health` 返回服务是否在运行，以及库文件是否存在。
 
 各语料的 `/retrieve` 只返回命中，不调用大模型。对应的 `/query` 用 `output` 选择返回内容：`hits` 只返回命中，`answer` 只返回回答，`both` 两者都返回。不传 `output` 时看 `llm.enabled`：`true` 相当于 `both`，`false` 相当于 `hits`。
 
@@ -290,7 +290,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 ## 管理台
 
-浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏只有一层：「概览 → 知识库定义 → 语料准备 → 向量化入库 → 库内检视 → RAG 问答」。路由路径与 `app/templates/` 下的模板同名（概览占根路径）。
+浏览器打开 `http://127.0.0.1:8100/`，页面和命令行做同一件事。侧边栏只有一层：「概览 → 知识库定义 → 语料准备 → 向量化入库 → 库内检视 → RAG 问答 → 查询接口」。路由路径与 `app/templates/` 下的模板同名（概览占根路径）。
 
 | 页面 | 路径 | 作用 |
 |------|------|------|
@@ -300,6 +300,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 | 向量化入库 | `/index-build` | 引导式导入：选择目录与目标知识库、格式预检、向量化入库；右侧展示索引健康与向量重算，下方按知识库展示文档 / chunk / 向量 / BM25 / 模型状态 |
 | 库内检视 | `/store-inspect` | 只读查看文档、sqlite chunk 原文与元信息、Chroma 向量条目；可从文档跳到对应 chunk |
 | RAG 问答 | `/rag-qa` | 选语料和筛选条件提问，调用对应的 `/query` 接口；筛选控件由 `/api/schema` 生成 |
+| 查询接口 | `/query-api` | 面向外部调用方展示 `/retrieve` 与 `/query` 协议、当前生效字段、状态码和代码示例，并提供可编辑 Base URL 的在线调试；不展示管理台内部接口 |
 
 旧路径不再保留。
 

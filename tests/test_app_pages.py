@@ -59,6 +59,24 @@ class PageCacheTests(unittest.TestCase):
         self.assertIn("开始向量化", response.text)
         self.assertIn("知识库健康", response.text)
 
+    def test_overview_page_contains_outcome_story(self) -> None:
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        for element_id in (
+            "overview-error",
+            "outcome-title",
+            "hero-metrics",
+            "source-progress-track",
+            "next-action-link",
+            "scope-overview-grid",
+            "workflow-stages",
+            "recent-runs",
+        ):
+            self.assertIn(f'id="{element_id}"', response.text)
+        self.assertIn("知识库建设成果", response.text)
+        self.assertIn("源语料建设进度", response.text)
+        self.assertNotIn("BM25 索引", response.text)
+
     def test_store_inspect_page_contains_trace_workbench(self) -> None:
         response = self.client.get("/store-inspect")
         self.assertEqual(response.status_code, 200)

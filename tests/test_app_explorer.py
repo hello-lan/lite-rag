@@ -122,6 +122,15 @@ class ExplorerTests(unittest.TestCase):
         self.assertIsNone(knowledge["vectors"])
         self.assertTrue(knowledge["vector_unknown"])
 
+    def test_overview_survives_chroma_open_failure(self) -> None:
+        chroma_dir = self.root / "data" / "chroma"
+        chroma_dir.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(explorer, "_chroma", side_effect=RuntimeError("locked")):
+            data = explorer.overview(self.cfg)
+
+        self.assertEqual(data["db"]["total"], 3)
+        self.assertEqual(data["chroma"]["collections"], [])
+
     def test_db_stats_without_db(self) -> None:
         cfg = make_cfg(self.root / "empty")
         self.assertFalse(explorer.db_stats(cfg)["ready"])
