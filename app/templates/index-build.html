@@ -98,6 +98,16 @@
         </button>
         <span id="ingest-run-hint" class="field-message" aria-live="polite"></span>
       </div>
+      <div class="job-progress hidden" id="ingest-job-progress" data-job-progress>
+        <div class="job-progress-head">
+          <span class="job-status pending" data-progress-status>排队中</span>
+          <span class="job-progress-percent" data-progress-percent>处理中</span>
+        </div>
+        <div class="job-progress-track" data-progress-track>
+          <div class="job-progress-bar" data-progress-bar></div>
+        </div>
+        <div class="job-progress-message" data-progress-message aria-live="polite"></div>
+      </div>
     </div>
 
     <div id="ingest-outcome" class="ingest-outcome hidden" aria-live="polite"></div>
@@ -133,6 +143,16 @@
         </div>
       </details>
       <button id="reembed-run" type="button">按当前模型重算</button>
+      <div class="job-progress hidden" id="reembed-job-progress" data-job-progress>
+        <div class="job-progress-head">
+          <span class="job-status pending" data-progress-status>排队中</span>
+          <span class="job-progress-percent" data-progress-percent>处理中</span>
+        </div>
+        <div class="job-progress-track" data-progress-track>
+          <div class="job-progress-bar" data-progress-bar></div>
+        </div>
+        <div class="job-progress-message" data-progress-message aria-live="polite"></div>
+      </div>
       <div id="reembed-result" class="field-message" aria-live="polite"></div>
     </section>
   </aside>

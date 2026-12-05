@@ -1,4 +1,4 @@
-"""任务配置：加载 tasks.yaml、校验参数、拼 argv、跑子进程或内置动作。
+"""工作流任务：加载 tasks.yaml、校验参数、拼 argv、跑子进程或内置动作。
 
 一个任务就是一条命令 + 若干参数 + 产出什么。Web 点按钮和手敲命令走的是同一条 argv，
 所以去掉 app 也能通过 ``python main.py task run <id>`` 跑完整个流程。
@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import queue
@@ -27,12 +28,22 @@ from typing import Any, Callable
 
 import yaml
 
-from lite_rag.config import ROOT, log, resolve_path
+from common.config import ROOT, log, resolve_path
 
 DEFAULT_TASKS_PATH = "tasks.yaml"
 # 页面写入的任务放这里，加载时叠加在 tasks.yaml 之上；内置任务不会被覆盖。
 LOCAL_TASKS_PATH = "tasks.local.yaml"
-PARAM_TYPES = ("text", "int", "float", "bool", "codes", "enum", "file_path")
+PARAM_TYPES = (
+    "text",
+    "int",
+    "float",
+    "bool",
+    "codes",
+    "enum",
+    "file_path",
+    "directory_path",
+    "path",
+)
 TASK_KINDS = ("script", "builtin")
 SCRIPT_ROOTS = ("scripts", "tools")
 BUILTINS = ("upload", "ingest", "reembed", "schema_apply")
@@ -46,10 +57,6 @@ _WRITE_LOCK = threading.Lock()
 
 class TaskError(ValueError):
     """任务配置或参数不合法。"""
-
-
-class TaskCancelled(Exception):
-    """任务被取消。"""
 
 
 @dataclass(frozen=True)
@@ -83,6 +90,21 @@ class TaskDef:
     target: str = ""
     description: str = ""
     source: str = "config"
+    input_extensions: tuple[str, ...] = ()
+    dedupe_inputs: bool = False
+
+    @property
+    def file_worker(self) -> bool:
+        """脚本是否遵循单文件 input/output 约定。"""
+        input_param = self.params.get("input")
+        output_param = self.params.get("output")
+        return (
+            self.kind == "script"
+            and input_param is not None
+            and input_param.type == "path"
+            and output_param is not None
+            and output_param.type == "directory_path"
+        )
 
 
 @dataclass(frozen=True)
@@ -182,6 +204,18 @@ def _parse_task(raw: Any, index: int, *, source: str = "config") -> TaskDef:
         for defined in parsed.values():
             if defined.type == "bool" and not defined.flag:
                 raise TaskError(f"{task_id}.{defined.name} 是 bool，必须写 flag（真时追加该开关）")
+    extensions_raw = raw.get("input_extensions") or []
+    if not isinstance(extensions_raw, list):
+        raise TaskError(f"{task_id}.input_extensions 需要是列表")
+    extensions: list[str] = []
+    for item in extensions_raw:
+        text = str(item).strip().lower()
+        if not text:
+            continue
+        if not text.startswith("."):
+            text = "." + text
+        if text not in extensions:
+            extensions.append(text)
     return TaskDef(
         id=task_id,
         label=str(raw.get("label") or task_id),
@@ -197,6 +231,8 @@ def _parse_task(raw: Any, index: int, *, source: str = "config") -> TaskDef:
         target=str(raw.get("target") or ""),
         description=str(raw.get("description") or ""),
         source=source,
+        input_extensions=tuple(extensions),
+        dedupe_inputs=bool(raw.get("dedupe_inputs", False)),
     )
 
 
@@ -347,6 +383,8 @@ _WRITE_KEYS = {
     "requires",
     "description",
     "target",
+    "input_extensions",
+    "dedupe_inputs",
 }
 
 
@@ -529,6 +567,12 @@ def _collect_call(
         # store_true / append 已经决定了类型，不再被 type=str 覆盖。
         if entry["type"] == "text":
             entry["type"] = _arg_type(kwargs["type"])
+
+    # 标准文件任务约定：--input 接受文件或目录，--output 一定是目录。
+    if name == "input" and entry["type"] == "file_path":
+        entry["type"] = "path"
+    elif name == "output" and entry["type"] == "file_path":
+        entry["type"] = "directory_path"
 
     choices = _constant(kwargs.get("choices"))
     if isinstance(choices, (list, tuple)) and choices:
@@ -721,12 +765,10 @@ def _handle_line(line: str, job) -> None:
     job.log(text)
 
 
-def run_script(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> dict[str, Any]:
-    argv = build_argv(task, values)
+def _run_process(job, argv: list[str], cfg: dict, on_line: Callable[[str], None]) -> int:
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    job.log("$ " + " ".join(argv))
     creationflags = 0
     if sys.platform == "win32":
         creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -767,24 +809,257 @@ def run_script(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> dict[st
             continue
         if line is None:
             break
-        _handle_line(line, job)
+        on_line(line)
     try:
         code = process.wait(timeout=5)
     except Exception:  # noqa: BLE001
         _kill_tree(process)
         code = -1
     if cancelled:
-        raise TaskCancelled()
+        job.check_cancelled()
+    return code
+
+
+def run_script(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> dict[str, Any]:
+    argv = build_argv(task, values)
+    job.log("$ " + " ".join(argv))
+    code = _run_process(job, argv, cfg, lambda line: _handle_line(line, job))
     if code != 0:
         raise TaskError(f"{task.label} 失败（退出码 {code}）")
     return {"exit_code": code, "result": job.result}
 
 
+@dataclass(frozen=True)
+class _FileItem:
+    path: Path
+    skip_reason: str = ""
+
+
+def _user_path(cfg: dict, raw: Any, label: str) -> Path:
+    text = str(raw or "").strip()
+    if not text:
+        raise TaskError(f"{label}不能为空")
+    candidate = Path(text).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path(cfg.get("_root") or ROOT) / candidate
+    return candidate.resolve()
+
+
+def _hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _discover_file_items(
+    task: TaskDef,
+    values: dict[str, Any],
+    cfg: dict,
+) -> tuple[list[_FileItem], Path, Path]:
+    input_path = _user_path(cfg, values.get("input"), "输入路径")
+    output_root = _user_path(cfg, values.get("output"), "输出目录")
+    if not input_path.exists():
+        raise TaskError(f"输入路径不存在: {input_path}")
+    if output_root.exists() and not output_root.is_dir():
+        raise TaskError(f"输出路径不是目录: {output_root}")
+    if input_path.is_file():
+        return [_FileItem(input_path)], output_root, input_path.parent
+    if not input_path.is_dir():
+        raise TaskError(f"输入路径不是普通文件或目录: {input_path}")
+
+    output_resolved = output_root.resolve()
+    input_resolved = input_path.resolve()
+    paths: list[Path] = []
+    for path in input_path.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            relative = path.relative_to(input_path)
+        except ValueError:
+            continue
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        try:
+            resolved = path.resolve()
+            resolved.relative_to(input_resolved)
+        except (OSError, ValueError):
+            continue
+        if output_resolved != input_resolved:
+            try:
+                resolved.relative_to(output_resolved)
+                continue
+            except ValueError:
+                pass
+        if task.input_extensions and path.suffix.lower() not in task.input_extensions:
+            continue
+        paths.append(resolved)
+    paths.sort(key=lambda item: item.relative_to(input_resolved).as_posix().casefold())
+
+    items: list[_FileItem] = []
+    seen_hashes: dict[str, Path] = {}
+    for path in paths:
+        skip_reason = ""
+        if task.dedupe_inputs:
+            digest = _hash_file(path)
+            first = seen_hashes.get(digest)
+            if first is not None:
+                try:
+                    first_name = first.relative_to(input_resolved).as_posix()
+                except ValueError:
+                    first_name = str(first)
+                skip_reason = f"与 {first_name} 内容重复"
+            else:
+                seen_hashes[digest] = path
+        items.append(_FileItem(path, skip_reason))
+    return items, output_root, input_path
+
+
+def _output_snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    if not root.is_dir():
+        return {}
+    result: dict[str, tuple[int, int]] = {}
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            stat = path.stat()
+            result[path.relative_to(root).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            continue
+    return result
+
+
+def _changed_outputs(
+    before: dict[str, tuple[int, int]],
+    after: dict[str, tuple[int, int]],
+) -> list[str]:
+    return sorted(
+        name
+        for name, signature in after.items()
+        if before.get(name) != signature
+    )
+
+
+def _failure_message(lines: list[str]) -> str:
+    for line in reversed(lines):
+        text = line.strip()
+        if text:
+            return text[:1000]
+    return "脚本执行异常"
+
+
+def _batch_result(
+    *,
+    total: int,
+    succeeded: int,
+    failed: int,
+    skipped: int,
+    failures: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "total": total,
+        "succeeded": succeeded,
+        "failed": failed,
+        "skipped": skipped,
+        "failures": failures,
+    }
+
+
+def run_file_worker(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> dict[str, Any]:
+    """按单文件 input/output 约定串行处理文件并汇总结果。"""
+    items, output_root, input_root = _discover_file_items(task, values, cfg)
+    output_root.mkdir(parents=True, exist_ok=True)
+    total = len(items)
+    succeeded = 0
+    failed = 0
+    skipped = 0
+    failures: list[dict[str, Any]] = []
+    result = _batch_result(
+        total=total,
+        succeeded=succeeded,
+        failed=failed,
+        skipped=skipped,
+        failures=failures,
+    )
+    job.result = result
+    if total == 0:
+        job.set_progress(1.0, "未发现可处理文件")
+        return result
+
+    for done, item in enumerate(items):
+        job.check_cancelled()
+        display = item.path.relative_to(input_root).as_posix()
+        job.set_progress(done / total, f"{done}/{total} 正在处理 {display}")
+
+        changed: list[str] = []
+        if item.skip_reason:
+            skipped += 1
+        else:
+            item_values = dict(values)
+            item_values["input"] = str(item.path)
+            item_values["output"] = str(output_root)
+            argv = build_argv(task, item_values)
+            before = _output_snapshot(output_root)
+            lines: list[str] = []
+            code = _run_process(job, argv, cfg, lines.append)
+            after = _output_snapshot(output_root)
+            changed = _changed_outputs(before, after)
+            if code != 0:
+                message = _failure_message(lines)
+                failures.append(
+                    {"input": display, "message": message, "changed_outputs": changed}
+                )
+                failed += 1
+                for line in lines[-20:]:
+                    if line.strip():
+                        job.log(f"[失败] {display}: {line.rstrip()}")
+                if not lines:
+                    job.log(f"[失败] {display}: {message}")
+            elif changed:
+                succeeded += 1
+            else:
+                skipped += 1
+
+        result = _batch_result(
+            total=total,
+            succeeded=succeeded,
+            failed=failed,
+            skipped=skipped,
+            failures=failures,
+        )
+        job.result = result
+        finished = succeeded + failed + skipped
+        job.set_progress(
+            finished / total,
+            f"{finished}/{total} 已处理：成功 {succeeded}，失败 {failed}，跳过 {skipped}",
+        )
+
+    result = _batch_result(
+        total=total,
+        succeeded=succeeded,
+        failed=failed,
+        skipped=skipped,
+        failures=failures,
+    )
+    job.result = result
+    job.set_progress(
+        1.0,
+        f"共 {total}，成功 {succeeded}，失败 {failed}，跳过 {skipped}",
+    )
+    return result
+
+
 def run_builtin(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> Any:
     from lite_rag import schema as schema_mod
-    from lite_rag.config import resolve_path as _resolve
+    from common.config import resolve_path as _resolve
     from lite_rag.ingest import ingest_split_documents, reembed_vectors
     from lite_rag.store import connect_db, ensure_collections, open_chroma, rebuild_all_bm25
+
+    def report_progress(value: float, message: str) -> None:
+        job.set_progress(value, message)
+        job.check_cancelled()
 
     if task.builtin == "upload":
         raise TaskError("上传由页面的文件接口处理，不能作为后台任务执行")
@@ -803,6 +1078,7 @@ def run_builtin(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> Any:
             bm25_only=mode == "bm25_only",
             split_dir=directory,
             knowledge_base=knowledge_base,
+            on_progress=report_progress,
         )
         return {
             "mode": mode,
@@ -810,21 +1086,36 @@ def run_builtin(job, task: TaskDef, values: dict[str, Any], cfg: dict) -> Any:
             "knowledge_base": knowledge_base,
         }
     if task.builtin == "reembed":
-        reembed_vectors(cfg, force=bool(values.get("force")))
+        reembed_vectors(
+            cfg,
+            force=bool(values.get("force")),
+            on_progress=report_progress,
+        )
         return {"force": bool(values.get("force"))}
     if task.builtin == "schema_apply":
         db_path = _resolve(cfg, cfg["paths"]["meta_db"])
         reset = bool(values.get("reset"))
+        report_progress(0.05, "正在清理不兼容的旧结构" if reset else "正在准备结构变更")
         if reset:
             schema_mod.reset_databases(cfg)
+        report_progress(0.25, "正在应用知识库结构")
         rebuilt = schema_mod.apply_ddl(db_path, reset=reset)
+        report_progress(0.40, "正在同步向量集合")
         client = open_chroma(cfg)
         ensure_collections(client, cfg)
+        report_progress(0.45, "正在重建 BM25 索引")
         conn = connect_db(db_path)
         try:
-            rebuild_all_bm25(conn, cfg)
+            rebuild_all_bm25(
+                conn,
+                cfg,
+                on_progress=lambda ratio, message: report_progress(
+                    0.45 + ratio * 0.50, message
+                ),
+            )
         finally:
             conn.close()
+        report_progress(0.98, "正在重新加载知识库定义")
         # 让本进程立刻按新结构工作（页面「重新检查」、检索、导入都读这里）。
         loaded = schema_mod.reload_schema()
         job.log("结构已应用：" + "、".join(f"{name} {len(item.fields)} 字段" for name, item in loaded.scopes.items()))
@@ -841,6 +1132,8 @@ def run_task(job, task_id: str, values: dict[str, Any] | None, cfg: dict) -> Any
     normalized = normalize_values(task, values)
     if task.kind == "builtin":
         return run_builtin(job, task, normalized, cfg)
+    if task.file_worker:
+        return run_file_worker(job, task, normalized, cfg)
     return run_script(job, task, normalized, cfg)
 
 

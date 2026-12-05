@@ -13,6 +13,8 @@
     ["codes", "代码列表"],
     ["enum", "枚举"],
     ["file_path", "文件路径"],
+    ["directory_path", "文件夹路径"],
+    ["path", "文件或文件夹"],
   ];
 
   const TYPE_LABEL = Object.fromEntries(TYPE_OPTIONS);
@@ -26,6 +28,8 @@
     codes: { values: false, range: false, default: true, required: true, repeat: true },
     enum: { values: true, range: false, default: true, required: true, repeat: false },
     file_path: { values: false, range: false, default: true, required: true, repeat: false },
+    directory_path: { values: false, range: false, default: true, required: true, repeat: false },
+    path: { values: false, range: false, default: true, required: true, repeat: false },
   };
 
   const PARAM_HINTS = {
@@ -36,16 +40,20 @@
     codes: "多个值用逗号分隔；勾选「重复传参」会为每个值各加一次命令行参数。",
     enum: "枚举值必填，运行时校验取值必须在列表里。",
     file_path: "可以从项目根目录内选择文件，也可以手动输入路径。",
+    directory_path: "可以从项目根目录内选择文件夹，也可以手动输入目录路径。",
+    path: "可以选择一个文件或文件夹；目录输入会由工作流自动展开。",
   };
 
   const PARAM_SUMMARY_HINTS = {
-    text: "运行时填写",
-    int: "运行时填写，仅接受整数",
-    float: "运行时填写，可填小数",
-    bool: "运行时勾选启用",
+    text: "执行时填写",
+    int: "执行时填写，仅接受整数",
+    float: "执行时填写，可填小数",
+    bool: "执行时勾选启用",
     codes: "可填写多个，逗号分隔",
-    enum: "运行时从选项中选择",
+    enum: "执行时从选项中选择",
     file_path: "从项目内选择文件",
+    directory_path: "从项目内选择文件夹",
+    path: "选择文件或文件夹",
   };
 
   const STAGE_LABELS = {
@@ -109,7 +117,7 @@
       <div class="config-head">
         <div class="config-heading">
           <span class="config-title" data-role="title">新建任务</span>
-          <span class="config-subtitle">选择脚本后自动读取可配置参数，保存后在任务卡片中运行。</span>
+          <span class="config-subtitle">这里只定义任务和参数规则；保存后仍需在任务卡片中填写执行值再运行。</span>
         </div>
         <span class="config-stage" data-role="stage">语料准备</span>
         <button type="button" data-role="close" aria-label="关闭任务配置">关闭</button>
@@ -149,14 +157,14 @@
 
         <section class="config-primary config-param-section" aria-labelledby="cfg-param-title">
           <div class="config-section-title">
-            <h3 id="cfg-param-title">运行参数</h3>
+            <h3 id="cfg-param-title">执行参数定义</h3>
             <span class="config-count" data-role="param-count">自动读取</span>
           </div>
           <div class="param-summary-head" aria-hidden="true">
-            <span>参数</span><span>类型</span><span>默认值</span><span>说明</span>
+            <span>参数</span><span>类型</span><span>执行默认值</span><span>说明</span>
           </div>
           <div class="param-summary-list" data-role="param-summary">
-            <div class="config-empty">选择脚本后，这里会显示运行时需要填写的参数。</div>
+            <div class="config-empty">选择脚本后，这里会列出执行时需要填写的参数。</div>
           </div>
           <div class="config-scan-warning hidden" data-role="scan-warning"></div>
         </section>
@@ -165,7 +173,7 @@
           <summary>
             <span>
               <b>高级设置</b>
-              <span class="muted small">任务 ID、命令参数、数据范围、依赖与参数映射</span>
+              <span class="muted small">任务 ID、命令参数、数据范围、依赖与参数定义明细</span>
             </span>
             <span class="config-warning-count hidden" data-role="warning-count"></span>
           </summary>
@@ -199,6 +207,17 @@
                   <textarea id="cfg-outputs" rows="3" placeholder="每行一个，例如 corpus/03_splited/**/*.json"></textarea>
                 </div>
               </div>
+              <div class="config-advanced-grid file-worker-settings">
+                <div class="field">
+                  <label for="cfg-input-extensions">目录任务仅处理这些扩展名</label>
+                  <input id="cfg-input-extensions" type="text" placeholder="例如 pdf,.JSON；留空处理全部文件">
+                  <div class="muted small">输入是单个文件时不筛选；输入是目录时递归匹配这些扩展名。</div>
+                </div>
+                <div class="field">
+                  <label class="check"><input id="cfg-dedupe-inputs" type="checkbox"> 相同内容只处理第一份</label>
+                  <div class="muted small">目录任务按文件 SHA-256 去重，重复文件计入“跳过”。</div>
+                </div>
+              </div>
               <div class="field config-requires-field">
                 <label>依赖任务</label>
                 <div id="cfg-requires" class="check-list"></div>
@@ -208,8 +227,8 @@
             <section class="config-advanced-section">
               <div class="config-section-title config-parameter-editor-head">
                 <div>
-                  <h4>参数映射</h4>
-                  <p class="muted small">仅在自动识别不准确时调整；普通任务无需展开。</p>
+                  <h4>参数定义明细</h4>
+                  <p class="muted small">定义任务执行时出现的参数；实际执行值在保存后的任务卡片中填写。</p>
                 </div>
                 <div class="config-inline-actions">
                   <button type="button" data-role="rescan">重新读取参数</button>
@@ -256,7 +275,7 @@
       }
       if (
         drawer.querySelector("#cfg-params-editor").children.length &&
-        !window.confirm("重新读取会替换当前参数映射，确定继续吗？")
+        !window.confirm("重新读取会替换当前参数定义，确定继续吗？")
       ) {
         return;
       }
@@ -428,7 +447,10 @@
       renderParamSummary();
     });
     row.querySelector('[data-role="default-browse"]').addEventListener("click", () => {
-      chooseParamFile(row.querySelector('[data-p="default"]'));
+      chooseParamPath(
+        row.querySelector('[data-p="default"]'),
+        row.querySelector('[data-p="type"]').value
+      );
     });
     row.querySelector("[data-role=more]").addEventListener("click", () => {
       const more = row.querySelector(".param-more");
@@ -469,13 +491,19 @@
       input.step = type === "float" ? "any" : "1";
     });
     row.querySelector('[data-p="flag"]').placeholder =
-      type === "bool" ? "--overwrite" : "--code（留空＝位置参数）";
+      type === "bool" ? "--overwrite" : "位置参数（没有 --flag）";
     row.querySelector('[data-role="default-browse"]').classList.toggle(
       "hidden",
-      type !== "file_path"
+      type !== "file_path" && type !== "directory_path" && type !== "path"
     );
     row.querySelector('[data-p="default"]').placeholder =
-      type === "file_path" ? "例如 corpus/report.pdf" : "";
+      type === "file_path"
+        ? "例如 corpus/report.pdf"
+        : type === "directory_path"
+          ? "例如 corpus/annual_reports"
+          : type === "path"
+            ? "例如 corpus/01_raw/annual_reports"
+            : "";
     setParamHint(row, "");
     updateParamPreview(row);
   }
@@ -485,12 +513,22 @@
     row.querySelector("[data-role=more]").textContent = "收起";
   }
 
-  function chooseParamFile(input) {
-    if (typeof RAG.openFilePicker !== "function") {
-      RAG.toast("文件选择器脚本没有加载，请刷新页面", "error");
+  function chooseParamPath(input, type) {
+    const directory = type === "directory_path";
+    const anyPath = type === "path";
+    const picker = directory
+      ? RAG.openFolderPicker
+      : anyPath
+        ? RAG.openPathPicker
+        : RAG.openFilePicker;
+    if (typeof picker !== "function") {
+      RAG.toast(
+        `${directory ? "文件夹" : anyPath ? "路径" : "文件"}选择器没有加载，请刷新页面`,
+        "error"
+      );
       return;
     }
-    RAG.openFilePicker(input.value.trim(), (selected) => {
+    picker(input.value.trim(), (selected) => {
       input.value = selected;
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -627,7 +665,7 @@
     if (param.default !== undefined && param.default !== null && param.default !== "") {
       return `默认：${param.default}`;
     }
-    return "运行时填写";
+    return "执行时填写";
   }
 
   function paramSummaryHelp(param) {
@@ -653,7 +691,7 @@
           ? "正在读取脚本参数…"
           : getSelectedScript()
             ? "这个脚本没有可配置参数。"
-            : "选择脚本后，这里会显示运行时需要填写的参数。";
+            : "选择脚本后，这里会列出执行时需要填写的参数。";
       target.innerHTML = `<div class="config-empty">${esc(message)}</div>`;
       return;
     }
@@ -916,6 +954,12 @@
     drawer.querySelector("#cfg-args").value = task ? (task.args || []).join(" ") : "";
     drawer.querySelector("#cfg-inputs").value = task ? (task.inputs || []).join("\n") : "";
     drawer.querySelector("#cfg-outputs").value = task ? (task.outputs || []).join("\n") : "";
+    drawer.querySelector("#cfg-input-extensions").value = task
+      ? (task.input_extensions || []).join(",")
+      : "";
+    drawer.querySelector("#cfg-dedupe-inputs").checked = Boolean(
+      task && task.dedupe_inputs
+    );
 
     populateScripts(scripts || [], originalScript);
     drawer.querySelector("#cfg-params-editor").innerHTML = "";
@@ -1010,6 +1054,12 @@
         .value.split(/\r?\n/)
         .map((item) => item.trim())
         .filter(Boolean),
+      input_extensions: drawer
+        .querySelector("#cfg-input-extensions")
+        .value.split(/[,，\s]+/)
+        .map((item) => item.trim())
+        .filter(Boolean),
+      dedupe_inputs: drawer.querySelector("#cfg-dedupe-inputs").checked,
       requires: Array.from(
         drawer.querySelectorAll("#cfg-requires input[type=checkbox]:checked")
       ).map((input) => input.value),

@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from app.services import explorer
+from common.config import resolve_path
 from lite_rag import schema as schema_mod
-from lite_rag import status as status_mod
-from lite_rag.config import resolve_path
+from workflow import status as status_mod
 
 
 # 每个知识库在“内容类型”之外，最有解释力的覆盖维度。

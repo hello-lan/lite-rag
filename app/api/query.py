@@ -13,7 +13,7 @@ from app.responses import UTF8JSONResponse, exit_message
 from app.schemas import SCOPE_MODELS, hit_keys
 from lite_rag import schema as schema_mod
 from lite_rag.answer import generate_answer
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 from lite_rag.search import retrieve
 from lite_rag.store import keep_model_loaded, model_is_loaded
 

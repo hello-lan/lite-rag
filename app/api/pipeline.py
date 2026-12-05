@@ -9,10 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import AppState
 from app.services import directories, explorer, files, uploader
+from common.config import resolve_path
 from lite_rag import schema as schema_mod
-from lite_rag import tasks as tasks_mod
-from lite_rag.config import resolve_path
 from lite_rag.ingest import check_split_directory
+from workflow import tasks as tasks_mod
 
 
 class TaskRunRequest(BaseModel):
@@ -52,6 +52,8 @@ class TaskWriteRequest(BaseModel):
     inputs: list[str] = Field(default_factory=list)
     outputs: list[str] = Field(default_factory=list)
     requires: list[str] = Field(default_factory=list)
+    input_extensions: list[str] = Field(default_factory=list)
+    dedupe_inputs: bool = False
 
 
 class ScriptInspectRequest(BaseModel):
@@ -108,6 +110,7 @@ def _task_payload(task: tasks_mod.TaskDef, base_ids: set[str] | None = None) -> 
         "builtin": task.builtin,
         "source": task.source,
         "editable": task.kind == "script",
+        "file_worker": task.file_worker,
         "overridden": task.source == "local" and task.id in keys,
         "description": task.description,
         "target": task.target,
@@ -117,6 +120,8 @@ def _task_payload(task: tasks_mod.TaskDef, base_ids: set[str] | None = None) -> 
         "inputs": list(task.inputs),
         "outputs": list(task.outputs),
         "requires": list(task.requires),
+        "input_extensions": list(task.input_extensions),
+        "dedupe_inputs": task.dedupe_inputs,
         "inputs_count": tasks_mod.count_files(task.inputs),
         "outputs_count": tasks_mod.count_files(task.outputs),
     }
@@ -144,7 +149,7 @@ def build_pipeline_router(state: AppState) -> APIRouter:
 
     def _invalidate_status() -> None:
         try:
-            from lite_rag import status as status_mod
+            from workflow import status as status_mod
 
             status_mod.invalidate()
         except Exception:  # noqa: BLE001 - 缓存失效失败不影响保存结果
@@ -203,10 +208,13 @@ def build_pipeline_router(state: AppState) -> APIRouter:
             ("inputs", body.inputs),
             ("outputs", body.outputs),
             ("requires", body.requires),
+            ("input_extensions", body.input_extensions),
         ):
             cleaned = [value.strip() for value in values if value.strip()]
             if cleaned:
                 raw[key] = cleaned
+        if body.dedupe_inputs:
+            raw["dedupe_inputs"] = True
         return raw
 
     @router.get("/scripts")
@@ -300,7 +308,7 @@ def build_pipeline_router(state: AppState) -> APIRouter:
     @router.get("/pipeline/status")
     def pipeline_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
         """概览驾驶舱、流程条和预检共用。refresh=true 跳过服务端缓存。"""
-        from lite_rag import status as status_mod
+        from workflow import status as status_mod
 
         try:
             return status_mod.status(state.cfg, use_cache=not refresh)

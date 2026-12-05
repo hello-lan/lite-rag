@@ -10,7 +10,7 @@ from app.deps import AppState
 from app.schemas import SCOPE_MODELS, models_stale
 from app.services import explorer, overview as overview_service
 from lite_rag import schema as schema_mod
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 
 
 def _model_fields(scope: str) -> frozenset[str]:

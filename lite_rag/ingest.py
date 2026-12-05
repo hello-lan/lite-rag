@@ -6,10 +6,10 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from lite_rag import schema as schema_mod
-from lite_rag.config import log, resolve_path
+from common.config import log, resolve_path
 from lite_rag.documents import (
     iter_split_files,
     load_split_file,
@@ -49,6 +49,8 @@ from lite_rag.store import (
     schema_is_current,
     update_chunk_metas,
 )
+
+ProgressCallback = Callable[[float, str], None]
 
 
 def same_chunks(rows: list[sqlite3.Row], texts: list[str], split_cfg: str) -> bool:
@@ -196,6 +198,8 @@ def check_split_directory(
     cfg: dict,
     directory: Path | str | None,
     knowledge_base: str,
+    *,
+    on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """同步预检目录：只读取文件，不加载模型，也不访问数据库。"""
     loaded_schema = schema_mod.load_schema()
@@ -221,7 +225,13 @@ def check_split_directory(
         )
 
     root = Path(cfg.get("_root") or resolved).resolve()
-    for path in files:
+    total = len(files)
+    for index, path in enumerate(files, start=1):
+        if on_progress:
+            on_progress(
+                (index - 1) / total if total else 1.0,
+                f"正在预检 {index}/{total}：{path.name}",
+            )
         try:
             relative = path.resolve().relative_to(root).as_posix()
         except ValueError:
@@ -245,6 +255,11 @@ def check_split_directory(
         warnings.extend(
             {"file": relative, "message": message} for message in file_warnings
         )
+        if on_progress:
+            on_progress(index / total, f"已预检 {index}/{total}：{path.name}")
+
+    if on_progress and not files:
+        on_progress(1.0, "没有可预检的 JSON 文件")
 
     return {
         "ok": not errors,
@@ -588,12 +603,29 @@ def ingest_split_documents(
     bm25_only: bool = False,
     split_dir: Path | str | None = None,
     knowledge_base: str | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> None:
+    def notify(value: float, message: str) -> None:
+        if on_progress:
+            on_progress(max(0.0, min(1.0, value)), message)
+
+    notify(0.02, "正在扫描导入目录")
     directory, id_root = split_scan_dirs(cfg, split_dir)
     report = None
     if knowledge_base and not bm25_only:
         directory = resolve_import_directory(cfg, directory)
-        report = check_split_directory(cfg, directory, knowledge_base)
+        report = check_split_directory(
+            cfg,
+            directory,
+            knowledge_base,
+            on_progress=(
+                lambda ratio, message: notify(
+                    0.05 + ratio * 0.15, message
+                )
+            )
+            if on_progress
+            else None,
+        )
         if report["warnings"]:
             for item in report["warnings"][:20]:
                 log.warning("%s: %s", item["file"], item["message"])
@@ -614,6 +646,8 @@ def ingest_split_documents(
                 report["chunk_count"],
                 report["knowledge_base"],
             )
+        if on_progress:
+            on_progress(0.98, "格式预检完成")
         return
 
     if bm25_only:
@@ -628,8 +662,20 @@ def ingest_split_documents(
             )
         conn = connect_db(db_path)
         try:
-            count = rebuild_all_bm25(conn, cfg)
+            count = rebuild_all_bm25(
+                conn,
+                cfg,
+                on_progress=(
+                    lambda ratio, message: notify(
+                        0.10 + ratio * 0.85, message
+                    )
+                )
+                if on_progress
+                else None,
+            )
             log.info("BM25 已按 sqlite 重建，共 %s 个 chunk", count)
+            if on_progress:
+                on_progress(0.98, "BM25 索引重建完成")
         finally:
             conn.close()
         return
@@ -649,6 +695,7 @@ def ingest_split_documents(
         files = iter_split_files(directory)
         if not files:
             raise SystemExit(f"{directory} 里没有 JSON。")
+        notify(0.24, f"发现 {len(files)} 个待入库 JSON")
         removed = prune_missing(
             conn,
             client,
@@ -659,8 +706,14 @@ def ingest_split_documents(
             only_scope=knowledge_base,
         )
         conn.commit()
+        notify(0.25, "正在写入文件与向量")
         counts = {"written": 0, "repaired": 0, "retagged": 0, "skipped": 0}
-        for path in files:
+        total = len(files)
+        for index, path in enumerate(files, start=1):
+            notify(
+                0.25 + 0.60 * ((index - 1) / total),
+                f"正在处理 {index}/{total}：{path.name}",
+            )
             try:
                 status = ingest_split_file(
                     conn,
@@ -677,11 +730,26 @@ def ingest_split_documents(
                 conn.rollback()
                 raise
             counts[status] += 1
+            notify(
+                0.25 + 0.60 * (index / total),
+                f"已处理 {index}/{total}：{path.name}",
+            )
 
         bm25_missing = any(not path.exists() for path in bm25_files)
         dirty = any(counts[key] for key in ("written", "repaired")) or removed or bm25_missing
         if dirty:
-            count = rebuild_all_bm25(conn, cfg)
+            notify(0.88, "正在重建 BM25 索引")
+            count = rebuild_all_bm25(
+                conn,
+                cfg,
+                on_progress=(
+                    lambda ratio, message: notify(
+                        0.88 + ratio * 0.10, message
+                    )
+                )
+                if on_progress
+                else None,
+            )
             log.info("BM25 已更新，共 %s 个 chunk", count)
         else:
             log.info("文档和向量都没有变化，BM25 保持原样")
@@ -697,11 +765,23 @@ def ingest_split_documents(
             total,
             parts,
         )
+        if on_progress:
+            on_progress(0.98, "入库完成，正在刷新状态")
     finally:
         conn.close()
 
 
-def reembed_vectors(cfg: dict, *, force: bool) -> None:
+def reembed_vectors(
+    cfg: dict,
+    *,
+    force: bool,
+    on_progress: ProgressCallback | None = None,
+) -> None:
+    def report(value: float, message: str) -> None:
+        if on_progress:
+            on_progress(max(0.0, min(1.0, value)), message)
+
+    report(0.02, "正在读取向量数据")
     db_path = resolve_path(cfg, cfg["paths"]["meta_db"])
     if not db_path.exists():
         raise SystemExit(f"没有找到 {db_path}，请先运行 python main.py ingest-split")
@@ -717,6 +797,7 @@ def reembed_vectors(cfg: dict, *, force: bool) -> None:
             rows.extend(iter_scope_rows(conn, scope))
         if not rows:
             raise SystemExit("sqlite 里没有 chunk，请先运行 python main.py ingest-split")
+        report(0.05, f"已读取 {len(rows)} 个 chunk")
 
         target = cfg["embedding"]["model_name"]
         mapping = collection_map(cfg)
@@ -737,29 +818,55 @@ def reembed_vectors(cfg: dict, *, force: bool) -> None:
         if same_model and aligned and not force:
             log.info("Chroma 已与当前模型 %s 对齐。更换模型，或加上 --force，才会重写向量。", target)
             log.info("BM25 只依赖原文，这次不需要重建。")
+            if on_progress:
+                on_progress(0.98, "向量已是最新，无需重算")
             return
 
         log.info("开始重算 %s 个 chunk，模型 %s。BM25 索引保持不变。", len(rows), target)
+        report(0.08, f"正在加载模型并准备 {len(rows)} 个 chunk")
         corpus = []
         for row in rows:
             corpus.append(row[schema_mod.embed_field(row["scope"])])
-        vectors = embed_texts(get_model(cfg), corpus, cfg)
+        vectors = embed_texts(
+            get_model(cfg),
+            corpus,
+            cfg,
+            on_progress=(
+                lambda ratio, message: report(0.10 + ratio * 0.70, message)
+            )
+            if on_progress
+            else None,
+        )
         # 按 (scope, id) 区分，避免两表自增 id 撞车。
         by_key = {(row["scope"], int(row["id"])): vector for row, vector in zip(rows, vectors)}
+        active_total = sum(1 for doc_type in mapping if groups.get(doc_type))
+        written_groups = 0
         for doc_type, name in mapping.items():
             group = groups.get(doc_type, [])
             collection = open_named_collection(client, name, reset=True)
             if not group:
                 continue
+            written_groups += 1
+            report(
+                0.82 + 0.14 * ((written_groups - 1) / max(1, active_total)),
+                f"正在写入向量集合 {written_groups}/{active_total}：{doc_type}",
+            )
             chroma_upsert(
                 collection,
                 [str(row["id"]) for row in group],
                 [by_key[(row["scope"], int(row["id"]))] for row in group],
                 [chroma_meta_from_row(row) for row in group],
             )
+            report(
+                0.82 + 0.14 * (written_groups / max(1, active_total)),
+                f"已写入向量集合 {written_groups}/{active_total}：{doc_type}",
+            )
+        report(0.97, "正在更新 sqlite 模型记录")
         for scope, table in CHUNK_TABLES.items():
             conn.execute(f"UPDATE {table} SET embed_model_name = ?", (target,))
         conn.commit()
         log.info("Chroma 已重写，sqlite 中的 embed_model_name 已更新为 %s", target)
+        if on_progress:
+            on_progress(0.98, "向量重算完成，正在刷新状态")
     finally:
         conn.close()

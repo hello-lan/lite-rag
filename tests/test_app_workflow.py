@@ -8,11 +8,11 @@ from pathlib import Path
 from unittest import mock
 
 from app.services import workflow
-from lite_rag import status as status_module
 from lite_rag.documents import source_doc_id
 from lite_rag.ingest import split_scan_dirs
 from lite_rag.meta import doc_meta_from_fields
 from lite_rag.store import connect_db, init_meta_db, insert_chunks
+from workflow import status as status_module
 
 
 def make_cfg(root: Path, *, model_name: str = "models/bge-m3") -> dict:

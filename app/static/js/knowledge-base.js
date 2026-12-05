@@ -269,19 +269,42 @@
       return;
     }
     setBusy(true);
+    const progress = el("schema-job-progress");
+    if (progress) {
+      progress.classList.remove("hidden");
+      RAG.paintProgress(progress, {
+        status: "pending",
+        progress: 0,
+        progress_mode: "indeterminate",
+        message: "正在提交结构同步任务",
+      });
+    }
     try {
       const response = await RAG.post("/api/tasks/schema_apply", {
         values: reset ? { reset: true } : {},
       });
+      if (progress && response.job) RAG.paintProgress(progress, response.job);
       RAG.startJob(response, {
         title: reset ? "重建知识库" : "同步结构",
-        onDone: () => {
+        onUpdate: (job) => {
+          if (progress) RAG.paintProgress(progress, job);
+        },
+        onDone: (job) => {
+          if (progress) RAG.paintProgress(progress, job);
           setBusy(false);
           load();
         },
       });
     } catch (err) {
       setBusy(false);
+      if (progress) {
+        RAG.paintProgress(progress, {
+          status: "failed",
+          progress: 0,
+          progress_mode: "indeterminate",
+          error: err.message,
+        });
+      }
       RAG.toast(err.message, "error");
     }
   }

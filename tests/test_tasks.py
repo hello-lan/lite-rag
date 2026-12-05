@@ -7,8 +7,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from lite_rag import tasks as tasks_mod
+from workflow import tasks as tasks_mod
+from workflow.runner import Job
 
 
 def make_task(**raw) -> tasks_mod.TaskDef:
@@ -70,6 +73,19 @@ class ArgvTests(unittest.TestCase):
         argv = tasks_mod.build_argv(task, {"pdf": "corpus/example.pdf"})
         self.assertEqual(argv[-2:], ["--pdf", "corpus/example.pdf"])
 
+    def test_directory_path_is_passed_unchanged(self) -> None:
+        task = make_task(
+            params={
+                "source": {
+                    "label": "源文件夹",
+                    "type": "directory_path",
+                    "flag": "--source",
+                }
+            }
+        )
+        argv = tasks_mod.build_argv(task, {"source": "corpus/annual_reports"})
+        self.assertEqual(argv[-2:], ["--source", "corpus/annual_reports"])
+
     def test_unknown_param_is_rejected(self) -> None:
         task = make_task(params={"codes": {"label": "代码", "type": "codes", "flag": "--code"}})
         with self.assertRaises(tasks_mod.TaskError):
@@ -117,6 +133,23 @@ class ArgvTests(unittest.TestCase):
         ).get("ingest")
         self.assertEqual(tasks_mod.build_argv(task, {}), ["ingest"])
 
+    def test_standard_input_output_enables_file_worker(self) -> None:
+        task = make_task(
+            params={
+                "input": {"label": "输入", "type": "path", "flag": "--input"},
+                "output": {
+                    "label": "输出",
+                    "type": "directory_path",
+                    "flag": "--output",
+                },
+            },
+            input_extensions=["pdf", ".JSON"],
+            dedupe_inputs=True,
+        )
+        self.assertTrue(task.file_worker)
+        self.assertEqual(task.input_extensions, (".pdf", ".json"))
+        self.assertTrue(task.dedupe_inputs)
+
 
 class ProjectTasksTests(unittest.TestCase):
     """仓库里的 tasks.yaml 本身要能读、能拼出可执行命令。"""
@@ -129,25 +162,25 @@ class ProjectTasksTests(unittest.TestCase):
         self.assertEqual(
             list(self.tasks.ids),
             [
-                "download_annual",
-                "download_ir",
                 "upload_pdf",
-                "split_annual",
-                "split_ir",
                 "ingest",
                 "reembed",
                 "schema_apply",
             ],
         )
 
-    def test_split_annual_command(self) -> None:
-        argv = tasks_mod.build_argv(
-            self.tasks.get("split_annual"), {"codes": ["600519"], "dump_segments": True}
+    def test_project_config_only_contains_builtin_tasks(self) -> None:
+        builtins = {
+            "upload_pdf": "upload",
+            "ingest": "ingest",
+            "reembed": "reembed",
+            "schema_apply": "schema_apply",
+        }
+        self.assertEqual(
+            {task_id: task.builtin for task_id, task in self.tasks.items.items()},
+            builtins,
         )
-        self.assertEqual(argv[0], sys.executable)
-        self.assertEqual(argv[1], "scripts/split_annual_reports.py")
-        self.assertIn("--code", argv)
-        self.assertIn("--dump-segments", argv)
+        self.assertTrue(all(task.kind == "builtin" for task in self.tasks.items.values()))
 
     def test_ingest_requires_directory_and_knowledge_base(self) -> None:
         task = self.tasks.get("ingest")
@@ -180,6 +213,206 @@ class ProjectTasksTests(unittest.TestCase):
                 ),
                 1,
             )
+
+
+class ProgressReportingTests(unittest.TestCase):
+    def test_script_progress_line_sets_determinate_mode(self) -> None:
+        job = Job("script")
+        tasks_mod._handle_line("@@PROGRESS 0.35 正在处理 3/10", job)
+
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 0.35)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+        self.assertEqual(snapshot["message"], "正在处理 3/10")
+        self.assertEqual(snapshot["logs"], [])
+
+    def test_builtin_ingest_wires_progress_callback(self) -> None:
+        task = tasks_mod.load_tasks().get("ingest")
+        job = Job("ingest")
+        with mock.patch("lite_rag.ingest.ingest_split_documents") as ingest:
+            tasks_mod.run_builtin(
+                job,
+                task,
+                {
+                    "directory": "corpus/03_splited",
+                    "knowledge_base": "financial_report",
+                    "mode": "normal",
+                },
+                {},
+            )
+
+        callback = ingest.call_args.kwargs["on_progress"]
+        callback(0.5, "处理到一半")
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 0.5)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+        self.assertEqual(snapshot["message"], "处理到一半")
+
+    def test_builtin_reembed_wires_progress_callback(self) -> None:
+        task = tasks_mod.load_tasks().get("reembed")
+        job = Job("reembed")
+        with mock.patch("lite_rag.ingest.reembed_vectors") as reembed:
+            tasks_mod.run_builtin(job, task, {}, {})
+
+        callback = reembed.call_args.kwargs["on_progress"]
+        callback(0.75, "正在生成向量")
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 0.75)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+
+    def test_builtin_schema_apply_reports_bm25_stage(self) -> None:
+        task = tasks_mod.load_tasks().get("schema_apply")
+        job = Job("schema_apply")
+        cfg = {"_root": Path.cwd(), "paths": {"meta_db": "data/meta.db"}}
+        loaded = SimpleNamespace(
+            scopes={"financial_report": SimpleNamespace(fields={})},
+            names=["financial_report"],
+        )
+
+        def rebuild(_conn, _cfg, *, on_progress):
+            on_progress(0.5, "BM25 半程")
+            return 4
+
+        with (
+            mock.patch("lite_rag.schema.apply_ddl", return_value=True),
+            mock.patch("lite_rag.store.open_chroma", return_value=mock.sentinel.client),
+            mock.patch("lite_rag.store.ensure_collections"),
+            mock.patch("lite_rag.store.connect_db", return_value=mock.Mock()),
+            mock.patch("lite_rag.store.rebuild_all_bm25", side_effect=rebuild),
+            mock.patch("lite_rag.schema.reload_schema", return_value=loaded),
+        ):
+            result = tasks_mod.run_builtin(job, task, {}, cfg)
+
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 0.98)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+        self.assertEqual(snapshot["message"], "正在重新加载知识库定义")
+        self.assertEqual(result["scopes"], ["financial_report"])
+
+
+class FileWorkerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.source = self.root / "source"
+        self.output = self.root / "output"
+        self.source.mkdir()
+        self.task = make_task(
+            params={
+                "input": {"label": "输入", "type": "path", "flag": "--input", "required": True},
+                "output": {
+                    "label": "输出",
+                    "type": "directory_path",
+                    "flag": "--output",
+                    "required": True,
+                },
+            },
+            input_extensions=[".pdf"],
+            dedupe_inputs=True,
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _values(self) -> dict[str, str]:
+        return {"input": str(self.source), "output": str(self.output)}
+
+    def test_discovers_directory_files_and_skips_hidden_and_duplicates(self) -> None:
+        (self.source / "a.pdf").write_bytes(b"same")
+        (self.source / "b.pdf").write_bytes(b"same")
+        (self.source / "c.txt").write_text("ignored", encoding="utf-8")
+        hidden = self.source / ".hidden"
+        hidden.mkdir()
+        (hidden / "d.pdf").write_bytes(b"hidden")
+
+        items, output, input_root = tasks_mod._discover_file_items(
+            self.task, self._values(), {"_root": self.root}
+        )
+
+        self.assertEqual(output, self.output.resolve())
+        self.assertEqual(input_root, self.source.resolve())
+        self.assertEqual([item.path.name for item in items], ["a.pdf", "b.pdf"])
+        self.assertEqual(items[0].skip_reason, "")
+        self.assertIn("内容重复", items[1].skip_reason)
+
+    def test_file_worker_counts_success_failure_and_skip(self) -> None:
+        first = self.source / "a.pdf"
+        second = self.source / "b.pdf"
+        third = self.source / "c.pdf"
+        for path in (first, second, third):
+            path.write_bytes(path.name.encode("utf-8"))
+        self.output.mkdir()
+        (self.output / "existing.json").write_text("{}", encoding="utf-8")
+
+        def fake_process(_job, argv, _cfg, _on_line):
+            input_path = Path(argv[argv.index("--input") + 1])
+            output_root = Path(argv[argv.index("--output") + 1])
+            if input_path.name == "b.pdf":
+                return 1
+            if input_path.name == "c.pdf":
+                return 0
+            (output_root / f"{input_path.stem}.json").write_text(
+                '{"ok": true}', encoding="utf-8"
+            )
+            return 0
+
+        job = Job("demo")
+        with mock.patch.object(tasks_mod, "_run_process", side_effect=fake_process):
+            result = tasks_mod.run_file_worker(job, self.task, self._values(), {"_root": self.root})
+
+        self.assertEqual(
+            result,
+            {
+                "total": 3,
+                "succeeded": 1,
+                "failed": 1,
+                "skipped": 1,
+                "failures": [
+                    {
+                        "input": "b.pdf",
+                        "message": "脚本执行异常",
+                        "changed_outputs": [],
+                    }
+                ],
+            },
+        )
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 1.0)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+        self.assertIn("共 3，成功 1，失败 1，跳过 1", snapshot["message"])
+
+    def test_single_file_input_runs_once_and_empty_directory_completes(self) -> None:
+        pdf = self.source / "only.pdf"
+        pdf.write_bytes(b"pdf")
+        job = Job("demo")
+
+        def fake_process(_job, argv, _cfg, _on_line):
+            output = Path(argv[argv.index("--output") + 1])
+            (output / "result.json").write_text("{}", encoding="utf-8")
+            return 0
+
+        with mock.patch.object(tasks_mod, "_run_process", side_effect=fake_process) as run:
+            result = tasks_mod.run_file_worker(
+                job,
+                self.task,
+                {"input": str(pdf), "output": str(self.output)},
+                {"_root": self.root},
+            )
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["succeeded"], 1)
+        self.assertEqual(run.call_count, 1)
+
+        empty = self.root / "empty"
+        empty.mkdir()
+        empty_job = Job("demo")
+        empty_result = tasks_mod.run_file_worker(
+            empty_job,
+            self.task,
+            {"input": str(empty), "output": str(self.output)},
+            {"_root": self.root},
+        )
+        self.assertEqual(empty_result["total"], 0)
+        self.assertEqual(empty_job.snapshot()["message"], "未发现可处理文件")
 
 
 class LocalTasksTests(unittest.TestCase):
@@ -223,13 +456,21 @@ class LocalTasksTests(unittest.TestCase):
         self.assertIn("demo", self.local.read_text(encoding="utf-8"))
 
     def test_local_can_override_script_task(self) -> None:
-        tasks_mod.save_local_task(self.raw(id="split_annual"), local_path=self.local)
-        merged = tasks_mod.load_tasks(local_path=self.local)
-        self.assertEqual(merged.get("split_annual").source, "local")
+        base = Path(self._tmp.name) / "tasks.yaml"
+        base.write_text(
+            "tasks:\n"
+            "  - id: demo\n"
+            "    command: [scripts/split_annual_reports.py]\n",
+            encoding="utf-8",
+        )
+        with mock.patch.object(tasks_mod, "DEFAULT_TASKS_PATH", str(base)):
+            tasks_mod.save_local_task(self.raw(), local_path=self.local)
+            merged = tasks_mod.load_tasks(local_path=self.local)
+            self.assertEqual(merged.get("demo").source, "local")
 
-        tasks_mod.delete_local_task("split_annual", local_path=self.local)
-        merged = tasks_mod.load_tasks(local_path=self.local)
-        self.assertEqual(merged.get("split_annual").source, "config")
+            tasks_mod.delete_local_task("demo", local_path=self.local)
+            merged = tasks_mod.load_tasks(local_path=self.local)
+            self.assertEqual(merged.get("demo").source, "config")
 
     def test_builtin_cannot_be_overridden(self) -> None:
         with self.assertRaises(tasks_mod.TaskError):
@@ -325,7 +566,11 @@ parser.add_argument("pdfs", nargs="*")
     def test_project_script_and_guards(self) -> None:
         result = tasks_mod.inspect_script("scripts/split_annual_reports.py")
         names = {item["name"] for item in result["params"]}
-        self.assertIn("code", names)
+        self.assertIn("input", names)
+        self.assertIn("output", names)
+        types = {item["name"]: item["type"] for item in result["params"]}
+        self.assertEqual(types["input"], "path")
+        self.assertEqual(types["output"], "directory_path")
         self.assertTrue(any(item["path"].endswith("split_annual_reports.py") for item in tasks_mod.list_scripts()))
         with self.assertRaises(tasks_mod.TaskError):
             tasks_mod.inspect_script("../main.py")

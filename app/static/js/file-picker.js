@@ -14,6 +14,7 @@
   let modal = null;
   let panel = null;
   let breadcrumb = null;
+  let list = null;
   let entriesList = null;
   let status = null;
   let selectedLabel = null;
@@ -28,9 +29,26 @@
   let onSelect = null;
   let lastFocus = null;
   let loadSequence = 0;
+  let pickerKind = "file";
 
   function isOpen() {
     return modal && !modal.classList.contains("hidden");
+  }
+
+  function selectsDirectory() {
+    return pickerKind === "directory";
+  }
+
+  function selectsPath() {
+    return pickerKind === "path";
+  }
+
+  function canChoose(kind) {
+    return selectsDirectory()
+      ? kind === "directory"
+      : selectsPath()
+        ? kind === "file" || kind === "directory"
+        : kind === "file";
   }
 
   function hasOpenConfigModal() {
@@ -54,7 +72,7 @@
     parentButton.disabled = loading || !current || !current.parent;
     rootButton.disabled = loading || !current || current.path === current.root;
     refreshButton.disabled = loading || !current;
-    chooseButton.disabled = loading || selectedKind !== "file";
+    chooseButton.disabled = loading || !canChoose(selectedKind);
     modal.dataset.loading = loading ? "1" : "0";
     entriesList.setAttribute("aria-busy", loading ? "true" : "false");
   }
@@ -73,9 +91,11 @@
     } else {
       entriesList.removeAttribute("aria-activedescendant");
     }
-    selectedLabel.textContent = selectedPath || "尚未选择文件";
+    selectedLabel.textContent =
+      selectedPath || (selectsDirectory() ? "尚未选择文件夹" : "尚未选择文件");
     selectedLabel.title = selectedPath;
-    chooseButton.disabled = modal.dataset.loading === "1" || selectedKind !== "file";
+    chooseButton.disabled =
+      modal.dataset.loading === "1" || !canChoose(selectedKind);
   }
 
   function selectEntry(path, kind, name) {
@@ -83,6 +103,28 @@
     selectedName = name || "";
     selectedKind = kind || "";
     updateSelectedRow();
+    if (selectsDirectory()) {
+      setStatus(
+        selectedKind === "directory"
+          ? selectedPath
+            ? `已选择文件夹 ${selectedName || selectedPath}`
+            : "请选择文件夹"
+          : "这是文件，请选择文件夹。",
+        "info"
+      );
+      return;
+    }
+    if (selectsPath()) {
+      setStatus(
+        selectedPath
+          ? `已选择${selectedKind === "directory" ? "文件夹" : "文件"} ${
+              selectedName || selectedPath
+            }`
+          : "请选择文件或文件夹",
+        "info"
+      );
+      return;
+    }
     setStatus(
       selectedKind === "directory"
         ? "这是文件夹，请双击或按 Enter 进入。"
@@ -124,10 +166,22 @@
   function entryMarkup(item, index) {
     const isDirectory = item.kind === "directory";
     const action = isDirectory
-      ? usesTouchInput()
-        ? "再次点击进入"
-        : "双击进入"
-      : "选择文件";
+      ? selectsDirectory()
+        ? usesTouchInput()
+          ? "单击选择，再次点击进入"
+          : "单击选择，双击进入"
+        : usesTouchInput()
+          ? "再次点击进入"
+          : "双击进入"
+      : selectsDirectory()
+        ? "文件，不能选择"
+        : selectsPath()
+          ? isDirectory
+            ? usesTouchInput()
+              ? "单击选择，再次点击进入"
+              : "单击选择，双击进入"
+            : "选择文件"
+          : "选择文件";
     const label = `${item.name}，${isDirectory ? "文件夹" : "文件"}，${action}`;
     return `<div class="directory-entry" id="file-option-${index}"
         role="option" aria-selected="false" tabindex="-1"
@@ -152,19 +206,32 @@
       : `<div class="directory-empty">
           <span class="directory-empty-icon" aria-hidden="true">${fileIcon}</span>
           <strong>这个文件夹是空的</strong>
-          <span>请返回上一级选择其他文件。</span>
+          <span>${selectsDirectory() ? "可以直接选择当前文件夹。" : "请返回上一级选择其他文件。"}</span>
         </div>`;
-    selectedPath = data.selected || "";
-    selectedKind = selectedPath ? "file" : "";
-    selectedName = selectedPath ? selectedPath.split("/").pop() : "";
+    if (selectsDirectory() || selectsPath()) {
+      selectedPath = data.path || "";
+      selectedKind = selectedPath ? "directory" : "";
+      selectedName =
+        selectedPath === data.root
+          ? "项目根目录"
+          : selectedPath.split("/").pop() || selectedPath;
+    } else {
+      selectedPath = data.selected || "";
+      selectedKind = selectedPath ? "file" : "";
+      selectedName = selectedPath ? selectedPath.split("/").pop() : "";
+    }
     setLoading(false);
     updateSelectedRow();
     setStatus(
-      selectedPath
-        ? `已选择 ${selectedName}`
-        : usesTouchInput()
-          ? "点击文件选中，再次点击已选中的文件夹即可进入。"
-          : "单击文件选中，双击或按 Enter 进入文件夹。",
+      selectsDirectory()
+        ? "当前文件夹已选中；也可以单击子文件夹后选择。"
+        : selectsPath()
+          ? "可选择当前文件夹、其他文件夹或文件。"
+        : selectedPath
+          ? `已选择 ${selectedName}`
+          : usesTouchInput()
+            ? "点击文件选中，再次点击已选中的文件夹即可进入。"
+            : "单击文件选中，双击或按 Enter 进入文件夹。",
       "info"
     );
   }
@@ -174,7 +241,7 @@
     selectedPath = "";
     selectedName = "";
     selectedKind = "";
-    selectedLabel.textContent = "正在读取项目文件";
+    selectedLabel.textContent = selectsDirectory() ? "正在读取项目文件夹" : "正在读取项目文件";
     selectedLabel.removeAttribute("title");
     entriesList.innerHTML = Array.from(
       { length: 4 },
@@ -190,7 +257,8 @@
     selectedPath = "";
     selectedName = "";
     selectedKind = "";
-    selectedLabel.textContent = "尚未选择文件";
+    selectedLabel.textContent =
+      selectsDirectory() ? "尚未选择文件夹" : "尚未选择文件";
     selectedLabel.removeAttribute("title");
     entriesList.removeAttribute("aria-activedescendant");
     entriesList.innerHTML = `<div class="directory-empty directory-error" role="alert">
@@ -234,11 +302,46 @@
   }
 
   function chooseSelected() {
-    if (!current || selectedKind !== "file" || !selectedPath) return;
+    if (!current || !canChoose(selectedKind) || !selectedPath) return;
     const selected = selectedPath;
     const callback = onSelect;
     close();
     if (callback) callback(selected);
+  }
+
+  function configurePickerMode() {
+    if (!modal) return;
+    const directory = selectsDirectory();
+    const anyPath = selectsPath();
+    const pickerLabel = directory ? "选择文件夹" : anyPath ? "选择文件或文件夹" : "选择文件";
+    modal.querySelector("#file-picker-title").textContent = pickerLabel;
+    modal.querySelector("#file-picker-description").textContent = directory
+      ? "浏览项目根目录内的文件夹。选中后会填写相对于项目根目录的路径。"
+      : anyPath
+        ? "浏览项目根目录内的文件和文件夹。选中后会填写相对于项目根目录的路径。"
+        : "浏览项目根目录内的文件。选中后会填写相对于项目根目录的路径。";
+    modal.querySelector('[data-role="close"]').setAttribute(
+      "aria-label",
+      directory
+        ? "关闭文件夹选择器"
+        : anyPath
+          ? "关闭路径选择器"
+          : "关闭文件选择器"
+    );
+    chooseButton.textContent = directory
+      ? "选择此文件夹"
+      : anyPath
+        ? "选择此路径"
+        : "选择此文件";
+    entriesList.setAttribute(
+      "aria-label",
+      directory ? "当前文件夹中的子文件夹和文件" : "当前文件夹中的文件和子文件夹"
+    );
+    modal.querySelector(".directory-selection small").textContent = directory
+      ? "填写为项目内的相对文件夹路径"
+      : anyPath
+        ? "填写为项目内的相对文件或文件夹路径"
+        : "填写为项目内的相对路径";
   }
 
   function ensureModal() {
@@ -294,6 +397,7 @@
 
     panel = modal.querySelector(".directory-panel");
     breadcrumb = modal.querySelector('[data-role="breadcrumb"]');
+    list = modal.querySelector('[data-role="list"]');
     entriesList = modal.querySelector('[data-role="entries"]');
     status = modal.querySelector('[data-role="status"]');
     selectedLabel = modal.querySelector('[data-role="selected"]');
@@ -301,6 +405,7 @@
     rootButton = modal.querySelector('[data-role="root"]');
     refreshButton = modal.querySelector('[data-role="refresh"]');
     chooseButton = modal.querySelector('[data-role="choose"]');
+    configurePickerMode();
 
     modal.querySelector('[data-role="close"]').addEventListener("click", close);
     modal.querySelector('[data-role="cancel"]').addEventListener("click", close);
@@ -346,6 +451,21 @@
         selectEntry(row.dataset.filePath, row.dataset.fileKind, row.dataset.fileName);
         chooseSelected();
       }
+    });
+    list.addEventListener("click", (event) => {
+      if (
+        pickerKind === "file" ||
+        !current ||
+        !list.contains(event.target) ||
+        event.target.closest("[data-file-path], [data-role]")
+      ) {
+        return;
+      }
+      selectEntry(
+        current.path,
+        "directory",
+        current.path === current.root ? "项目根目录" : current.path.split("/").pop()
+      );
     });
     entriesList.addEventListener("keydown", (event) => {
       if (!current) return;
@@ -428,8 +548,15 @@
     lastFocus = null;
   }
 
-  async function open(initialPath, callback) {
+  async function open(initialPath, callback, options) {
+    pickerKind =
+      options && options.kind === "directory"
+        ? "directory"
+        : options && options.kind === "path"
+          ? "path"
+          : "file";
     ensureModal();
+    configurePickerMode();
     lastFocus = document.activeElement;
     onSelect = callback;
     current = null;
@@ -451,6 +578,11 @@
     focusList();
   }
 
-  RAG.openFilePicker = open;
+  RAG.openFilePicker = (initialPath, callback) =>
+    open(initialPath, callback, { kind: "file" });
+  RAG.openFolderPicker = (initialPath, callback) =>
+    open(initialPath, callback, { kind: "directory" });
+  RAG.openPathPicker = (initialPath, callback) =>
+    open(initialPath, callback, { kind: "path" });
   RAG.isFilePickerOpen = isOpen;
 })();

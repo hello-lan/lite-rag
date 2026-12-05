@@ -18,8 +18,9 @@
     <span class="run-banner-label">当前任务</span>
     <span class="run-banner-title" data-role="kind">任务</span>
     <span class="job-status pending" data-role="status">排队中</span>
-    <div class="run-banner-progress" aria-hidden="true"><div class="bar" data-role="bar"></div></div>
-    <span class="run-banner-msg" data-role="message"></span>
+    <div class="run-banner-progress" data-progress-track><div class="bar" data-progress-bar></div></div>
+    <span class="run-banner-percent" data-progress-percent>处理中</span>
+    <span class="run-banner-msg" data-role="message" data-progress-message></span>
     <span class="spacer"></span>
     <button type="button" data-role="open">查看</button>
   </div>
@@ -46,9 +47,13 @@
       <button data-role="cancel" type="button">取消</button>
       <button data-role="close" type="button">收起</button>
     </div>
-    <div class="progress"><div class="bar" data-role="bar"></div></div>
+    <div class="drawer-progress-meta">
+      <span>任务进度</span>
+      <strong data-progress-percent>处理中</strong>
+    </div>
+    <div class="progress" data-progress-track><div class="bar" data-progress-bar></div></div>
     <div class="drawer-body">
-      <div class="drawer-message" data-role="message"></div>
+      <div class="drawer-message" data-role="message" data-progress-message></div>
       <pre class="job-log" data-role="log"></pre>
     </div>
   </div>

@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable
 
 import yaml
 
-from lite_rag.config import ROOT, log, resolve_path
+from common.config import ROOT, log, resolve_path
 
 ROLES = ("embed", "meta", "sqlite")
 FIELD_TYPES = ("text", "int", "enum")

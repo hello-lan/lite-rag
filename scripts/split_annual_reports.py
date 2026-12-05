@@ -1,7 +1,11 @@
 """按 PDF 目录证据初步切开 A 股年报，写成可 ingest-split 的 JSON。
 
-默认读取 corpus/01_raw/annual_reports/{代码}/*.pdf，
-写出到 corpus/03_splited/annual_reports/{代码}/{同名}.json。
+脚本只处理一份 PDF。workflow 可以从文件或目录输入展开文件，再逐个调用：
+
+    python scripts/split_annual_reports.py --input <单份PDF> --output <输出目录>
+
+例如 corpus/01_raw/annual_reports/600519/report.pdf 会写出到
+<输出目录>/600519/report.json。
 
 切分标记 annual-outline-v6（chunk_size=600, overlap=100）：
 - PyMuPDF 抽取稳定行号，并按书签、目录页跳转链接、正文标题搜索融合定位
@@ -58,8 +62,6 @@ class OutlineError(ValueError):
 class SectionMapError(OutlineError):
     """书签路径无法映射到已知 section，整份 PDF 不应写出 JSON。"""
 
-DEFAULT_SOURCE = ROOT / "corpus" / "01_raw" / "annual_reports"
-DEFAULT_OUTPUT = ROOT / "corpus" / "03_splited" / "annual_reports"
 DEFAULT_SEGMENTS = ROOT / "corpus" / "02_processed" / "annual_reports"
 MAX_OUTLINE_DEPTH = 2  # depth 0..2 → 最多三级目录（章 -> 节 -> 小节）
 TOC_SCAN_PAGES = 20
@@ -91,6 +93,11 @@ _TOC_PAGE_NUMBER = re.compile(r"(?:\.{2,}|…{2,}|\s{2,})\s*\d+\s*$")
 _TOP_HEADING = re.compile(r"^\s*第[一二三四五六七八九十百零〇两\d]+节")
 _SECOND_HEADING = re.compile(r"^\s*[一二三四五六七八九十百]+[、.]")
 _THIRD_HEADING = re.compile(r"^\s*[（(][一二三四五六七八九十百\d]+[）)]")
+_DATE_LINE = re.compile(
+    r"^(?:20\d{2}\s*年)?\s*\d{1,2}\s*月\s*\d{1,2}\s*日$"
+)
+_NUMERIC_LINE = re.compile(r"^[-(]?[\d,.]+(?:\s*%|\))?$")
+_ARABIC_HEADING = re.compile(r"^\s*\d")
 
 _MD_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _MD_TABLE_SEP = re.compile(r"^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$")
@@ -438,19 +445,19 @@ def configure_stdio() -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="融合书签、目录链接和标题搜索切开年报 PDF（PyMuPDF + pdfplumber）"
+        description="融合书签、目录链接和标题搜索切开单份年报 PDF（PyMuPDF + pdfplumber）"
     )
     parser.add_argument(
-        "--source",
+        "--input",
         type=Path,
-        default=DEFAULT_SOURCE,
-        help="年报 PDF 根目录，默认 corpus/01_raw/annual_reports",
+        required=True,
+        help="要处理的单份年报 PDF",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=DEFAULT_OUTPUT,
-        help="JSON 输出根目录，默认 corpus/03_splited/annual_reports",
+        required=True,
+        help="JSON 输出目录",
     )
     parser.add_argument(
         "--dump-segments",
@@ -495,13 +502,6 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="忽略输入指纹和已有产物，强制重新切分",
     )
-    parser.add_argument(
-        "--skip-duplicate-pdfs",
-        action="store_true",
-        help="同一批中遇到字节完全相同的 PDF 时只处理第一份",
-    )
-    parser.add_argument("--code", action="append", default=[], help="只处理该股票代码，可重复")
-    parser.add_argument("pdfs", nargs="*", type=Path, help="额外指定的单个 PDF（可选）")
     return parser.parse_args()
 
 
@@ -758,13 +758,15 @@ def title_similarity(left: str, right: str) -> float:
 
 def guess_heading_depth(text: str) -> int:
     value = clean_title(text)
+    if _DATE_LINE.fullmatch(value) or _NUMERIC_LINE.fullmatch(value):
+        return -1
     if _TOP_HEADING.match(value):
         return 0
     if _SECOND_HEADING.match(value):
         return 1
     if _THIRD_HEADING.match(value):
         return 2
-    numbered = re.match(r"^\s*\d+(\.\d+)*[、.\s]", value)
+    numbered = re.match(r"^\s*\d+(?:\.\d+)*[、.]\s*\S", value)
     if numbered:
         return 2 if "." in numbered.group(0) else 1
     return -1
@@ -778,7 +780,12 @@ def looks_like_heading(line: LayoutLine, body_size: float) -> bool:
         return False
     if text.startswith("致股东"):
         return True
-    if guess_heading_depth(text) >= 0:
+    depth = guess_heading_depth(text)
+    if depth >= 0:
+        if depth > 0 and _ARABIC_HEADING.match(text) and not line.bold and not (
+            body_size > 0 and line.size >= body_size * 1.03
+        ):
+            return False
         return True
     if len(text) > 60:
         return False
@@ -2415,37 +2422,6 @@ def parse_meta(pdf: Path, source_root: Path, *, stock_name: str = "") -> dict:
     return meta
 
 
-def collect_pdfs(source: Path, codes: list[str], extra: list[Path]) -> list[tuple[Path, Path]]:
-    """返回 (pdf, source_root) 列表。"""
-    found: list[tuple[Path, Path]] = []
-    if extra:
-        for raw in extra:
-            path = raw.expanduser().resolve()
-            if not path.is_file() or path.suffix.lower() != ".pdf":
-                raise SystemExit(f"不是 PDF: {raw}")
-            root = path.parent.parent if _CODE_DIR.match(path.parent.name) else path.parent
-            found.append((path, root))
-        return found
-
-    source = source.expanduser().resolve()
-    if not source.is_dir():
-        raise SystemExit(f"找不到年报目录: {source}")
-    wanted = set(codes) if codes else None
-    for pdf in sorted(source.rglob("*.pdf")):
-        if wanted is not None:
-            try:
-                rel = pdf.relative_to(source)
-                code = rel.parts[0] if rel.parts else ""
-            except ValueError:
-                code = ""
-            if code not in wanted and pdf.parent.name not in wanted:
-                continue
-        found.append((pdf, source))
-    if not found:
-        raise SystemExit("没有找到要处理的 PDF")
-    return found
-
-
 def detect_outline(
     doc,
     lines: list[LayoutLine],
@@ -2748,8 +2724,14 @@ def split_pdf(
 def main() -> None:
     configure_stdio()
     args = parse_args()
-    source = args.source.resolve()
+    pdf = args.input.expanduser().resolve()
+    if not pdf.is_file() or pdf.suffix.lower() != ".pdf":
+        raise SystemExit(f"不是 PDF 文件: {args.input}")
+    source = pdf.parent.parent if _CODE_DIR.match(pdf.parent.name) else pdf.parent
     output = args.output.resolve()
+    if output.exists() and not output.is_dir():
+        raise SystemExit(f"输出路径不是目录: {output}")
+    output.mkdir(parents=True, exist_ok=True)
     segments_root = args.segments_dir.resolve()
     override = args.override.resolve() if args.override else None
     agent = None
@@ -2764,53 +2746,26 @@ def main() -> None:
             temperature=0.0,
             retries=1,
         )
-    jobs = collect_pdfs(source, args.code, args.pdfs)
-    ok = 0
-    skipped = 0
-    failed = 0
-    seen_hashes: dict[str, Path] = {}
-    for pdf, root in jobs:
-        try:
-            pdf_hash = file_sha256(pdf) if args.skip_duplicate_pdfs else None
-            if pdf_hash is not None and pdf_hash in seen_hashes:
-                log.warning(
-                    "跳过内容重复的 PDF: %s（首份 %s）",
-                    pdf,
-                    seen_hashes[pdf_hash],
-                )
-                skipped += 1
-                continue
-            if pdf_hash is not None:
-                seen_hashes[pdf_hash] = pdf
-            result = split_pdf(
-                pdf,
-                root,
-                output,
-                dump_segments=args.dump_segments,
-                segments_root=segments_root,
-                outline_only=args.outline_only,
-                outline_strategy=args.outline_strategy,
-                agent=agent,
-                override_path=override,
-                allow_fulltext_fallback=args.allow_fulltext_fallback,
-                force=args.force,
-                pdf_hash=pdf_hash,
-            )
-        except OutlineError as exc:
-            log.error("%s: %s", pdf.name, exc)
-            failed += 1
-            continue
-        except Exception as exc:
-            log.exception("%s: %s: %s", pdf.name, type(exc).__name__, exc)
-            failed += 1
-            continue
-        if result is None:
-            skipped += 1
-        else:
-            ok += 1
-    log.info("完成 %s，跳过 %s，失败 %s", ok, skipped, failed)
-    if failed or (ok == 0 and skipped == 0):
-        raise SystemExit(1)
+    try:
+        split_pdf(
+            pdf,
+            source,
+            output,
+            dump_segments=args.dump_segments,
+            segments_root=segments_root,
+            outline_only=args.outline_only,
+            outline_strategy=args.outline_strategy,
+            agent=agent,
+            override_path=override,
+            allow_fulltext_fallback=args.allow_fulltext_fallback,
+            force=args.force,
+        )
+    except OutlineError as exc:
+        log.error("%s: %s", pdf.name, exc)
+        raise SystemExit(1) from exc
+    except Exception as exc:  # noqa: BLE001
+        log.error("%s: %s: %s", pdf.name, type(exc).__name__, exc)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

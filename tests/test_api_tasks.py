@@ -11,7 +11,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from lite_rag import tasks as tasks_mod
+from workflow import tasks as tasks_mod
 
 
 def payload(**overrides):
@@ -63,7 +63,8 @@ class TaskApiTests(unittest.TestCase):
         by_id = {item["id"]: item for item in data["tasks"]}
         self.assertEqual(by_id["ingest"]["source"], "config")
         self.assertFalse(by_id["ingest"]["editable"])
-        self.assertTrue(by_id["split_annual"]["editable"])
+        self.assertEqual(by_id["upload_pdf"]["builtin"], "upload")
+        self.assertFalse(by_id["upload_pdf"]["editable"])
         self.assertIn("tasks.local.yaml", data["local_path"])
 
     def test_create_update_and_delete(self) -> None:
@@ -88,7 +89,7 @@ class TaskApiTests(unittest.TestCase):
         self.assertNotIn("demo_scan", [item["id"] for item in listed])
 
     def test_cannot_delete_config_task(self) -> None:
-        response = self.client.delete("/api/tasks/split_annual")
+        response = self.client.delete("/api/tasks/ingest")
         self.assertEqual(response.status_code, 400)
 
     def test_put_id_mismatch_is_rejected(self) -> None:
@@ -123,6 +124,65 @@ class TaskApiTests(unittest.TestCase):
         self.assertEqual(param["type"], "file_path")
         self.assertEqual(param["default"], "corpus/example.pdf")
 
+    def test_directory_path_param_round_trips(self) -> None:
+        response = self.client.post(
+            "/api/tasks",
+            json=payload(
+                params=[
+                    {
+                        "name": "source",
+                        "label": "源文件夹",
+                        "type": "directory_path",
+                        "flag": "--source",
+                        "required": True,
+                        "repeat": False,
+                        "values": [],
+                        "default": "corpus/01_raw/annual_reports",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        param = response.json()["params"][0]
+        self.assertEqual(param["type"], "directory_path")
+        self.assertEqual(param["default"], "corpus/01_raw/annual_reports")
+
+    def test_file_worker_config_round_trips(self) -> None:
+        response = self.client.post(
+            "/api/tasks",
+            json=payload(
+                params=[
+                    {
+                        "name": "input",
+                        "label": "输入",
+                        "type": "path",
+                        "flag": "--input",
+                        "required": True,
+                        "repeat": False,
+                        "values": [],
+                        "default": "corpus/01_raw/annual_reports",
+                    },
+                    {
+                        "name": "output",
+                        "label": "输出",
+                        "type": "directory_path",
+                        "flag": "--output",
+                        "required": True,
+                        "repeat": False,
+                        "values": [],
+                        "default": "corpus/03_splited/annual_reports",
+                    },
+                ],
+                input_extensions=["pdf", ".JSON"],
+                dedupe_inputs=True,
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertTrue(data["file_worker"])
+        self.assertEqual(data["input_extensions"], [".pdf", ".json"])
+        self.assertTrue(data["dedupe_inputs"])
+
     def test_builtin_override_is_rejected(self) -> None:
         response = self.client.post(
             "/api/tasks",
@@ -141,7 +201,8 @@ class TaskApiTests(unittest.TestCase):
         )
         self.assertEqual(inspected.status_code, 200, inspected.text)
         names = {item["name"] for item in inspected.json()["params"]}
-        self.assertIn("code", names)
+        self.assertIn("input", names)
+        self.assertIn("output", names)
 
     def test_inspect_outside_scripts_is_rejected(self) -> None:
         response = self.client.post("/api/scripts/inspect", json={"script": "../main.py"})

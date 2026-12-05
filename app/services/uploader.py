@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 
 from app.services.paths import annual_path
 

@@ -13,10 +13,11 @@ import pickle
 import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from lite_rag import schema as schema_mod
-from lite_rag.config import ROOT, log, resolve_path
+from common.config import ROOT, log, resolve_path
 from lite_rag.meta import DocMeta, SearchFilter, doc_from_row
 
 _PUNCT = re.compile(r"^[\s\W_]+$", re.UNICODE)
@@ -620,19 +621,43 @@ def get_model(cfg: dict):
     return model
 
 
-def embed_texts(model, texts: list[str], cfg: dict, is_query: bool = False) -> list[list[float]]:
+def embed_texts(
+    model,
+    texts: list[str],
+    cfg: dict,
+    is_query: bool = False,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> list[list[float]]:
     prefix = ""
     if is_query:
         prefix = cfg["embedding"].get("query_instruction") or ""
     payload = [prefix + text for text in texts] if prefix else list(texts)
     batch_size = int(cfg["embedding"].get("batch_size", 8))
     normalize = bool(cfg["embedding"].get("normalize", True))
-    vectors = model.encode(
-        payload,
-        batch_size=batch_size,
-        normalize_embeddings=normalize,
-        show_progress_bar=len(payload) > batch_size,
-    )
+    if on_progress is None:
+        vectors = model.encode(
+            payload,
+            batch_size=batch_size,
+            normalize_embeddings=normalize,
+            show_progress_bar=len(payload) > batch_size,
+        )
+    else:
+        total = len(payload)
+        encoded = []
+        for start in range(0, total, batch_size):
+            batch = payload[start : start + batch_size]
+            encoded.extend(
+                model.encode(
+                    batch,
+                    batch_size=batch_size,
+                    normalize_embeddings=normalize,
+                    show_progress_bar=False,
+                )
+            )
+            done = min(total, start + len(batch))
+            on_progress(done / total, f"正在生成向量 {done}/{total}")
+        vectors = encoded
     return [row.tolist() for row in vectors]
 
 
@@ -667,12 +692,28 @@ def rebuild_bm25(conn: sqlite3.Connection, index_path: Path, *, scope: str) -> i
     return len(chunk_ids)
 
 
-def rebuild_all_bm25(conn: sqlite3.Connection, cfg: dict) -> int:
+def rebuild_all_bm25(
+    conn: sqlite3.Connection,
+    cfg: dict,
+    *,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> int:
     total = 0
-    for scope, path in bm25_paths(cfg).items():
+    items = list(bm25_paths(cfg).items())
+    for index, (scope, path) in enumerate(items, start=1):
+        if on_progress:
+            on_progress(
+                (index - 1) / len(items),
+                f"正在重建 BM25 {index}/{len(items)}：{scope}",
+            )
         count = rebuild_bm25(conn, path, scope=scope)
         total += count
         log.info("BM25[%s] 共 %s 个 chunk → %s", scope, count, path.name)
+        if on_progress:
+            on_progress(
+                index / len(items),
+                f"已重建 BM25 {index}/{len(items)}：{scope}",
+            )
     return total
 
 

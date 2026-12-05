@@ -16,7 +16,7 @@ from app.api import pages
 from app.deps import AppState
 from app.main import create_app
 from lite_rag import schema as schema_mod
-from lite_rag.config import load_config
+from common.config import load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 

@@ -12,7 +12,7 @@ import click
 from lite_rag import schema as schema_module
 from lite_rag import store
 from lite_rag.answer import generate_answer
-from lite_rag.config import configure_stdio, load_config, resolve_path
+from common.config import configure_stdio, load_config, resolve_path
 from lite_rag.ingest import ingest_split_documents, reembed_vectors
 from lite_rag.meta import (
     ENTITIES,
@@ -203,7 +203,7 @@ def task_group() -> None:
 @task_group.command("list", help="列出 tasks.yaml 里的任务。")
 @click.option("--json", "as_json", is_flag=True, help="输出 JSON，方便脚本消费")
 def task_list(as_json: bool) -> None:
-    from lite_rag import tasks as tasks_module
+    from workflow import tasks as tasks_module
 
     try:
         tasks = tasks_module.load_tasks()
@@ -219,6 +219,9 @@ def task_list(as_json: bool) -> None:
                         "stage": item.stage,
                         "kind": item.kind,
                         "builtin": item.builtin,
+                        "file_worker": item.file_worker,
+                        "input_extensions": list(item.input_extensions),
+                        "dedupe_inputs": item.dedupe_inputs,
                         "params": [
                             {
                                 "name": defined.name,
@@ -253,8 +256,8 @@ def task_list(as_json: bool) -> None:
 @click.argument("task_id")
 @click.argument("params", nargs=-1)
 def task_run(task_id: str, params: tuple[str, ...]) -> None:
-    from lite_rag import tasks as tasks_module
-    from lite_rag.runner import JobManager
+    from workflow import tasks as tasks_module
+    from workflow.runner import JobManager
 
     try:
         task = tasks_module.load_tasks().get(task_id)
@@ -265,7 +268,12 @@ def task_run(task_id: str, params: tuple[str, ...]) -> None:
 
     cfg = load_config()
     manager = JobManager(cfg)
-    if task.kind == "script":
+    if task.file_worker:
+        click.echo(
+            "逐文件执行: --input <每个文件> "
+            f"--output {normalized.get('output') or '<输出目录>'}"
+        )
+    elif task.kind == "script":
         click.echo("$ " + " ".join(tasks_module.build_argv(task, normalized)))
     job = manager.submit_task(task_id, normalized)
     since = 0
@@ -303,7 +311,7 @@ def task_run(task_id: str, params: tuple[str, ...]) -> None:
 @cli.command("status", help="打印流水线状态；--json 输出完整结构。")
 @click.option("--json", "as_json", is_flag=True, help="输出 JSON")
 def pipeline_status(as_json: bool) -> None:
-    from lite_rag import status as status_module
+    from workflow import status as status_module
 
     cfg = load_config()
     try:

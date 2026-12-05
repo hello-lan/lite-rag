@@ -183,6 +183,14 @@ pre,
   transition: width 0.3s ease;
 }
 
+.run-banner-percent {
+  min-width: 44px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
 .run-banner .spacer {
   flex: 1;
 }
@@ -1308,6 +1316,21 @@ tr.clickable:hover td {
   transition: width 0.3s ease;
 }
 
+.drawer-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.drawer-progress-meta strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
 .drawer-body {
   padding: 10px 14px 14px;
   display: flex;
@@ -1984,6 +2007,97 @@ button.danger:hover:not(:disabled) {
 .task-actions [data-hint] {
   margin-left: auto;
   text-align: right;
+}
+
+.job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.job-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.job-progress-percent {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.job-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.job-progress-bar {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.job-progress-message {
+  min-height: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.import-submit-step > .job-progress,
+.sync-card > .job-progress {
+  margin-top: 12px;
+}
+
+.side-card > .job-progress {
+  margin-top: 9px;
+}
+
+@keyframes job-progress-indeterminate {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(310%);
+  }
+}
+
+.job-progress.is-indeterminate .job-progress-bar,
+.run-banner.is-indeterminate .run-banner-progress .bar,
+#job-drawer.is-indeterminate .progress .bar {
+  width: 32% !important;
+  animation: job-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+.job-progress.is-succeeded .job-progress-bar,
+.run-banner.is-succeeded .run-banner-progress .bar,
+#job-drawer.is-succeeded .progress .bar {
+  background: var(--ok);
+}
+
+.job-progress.is-failed .job-progress-bar,
+.run-banner.is-failed .run-banner-progress .bar,
+#job-drawer.is-failed .progress .bar {
+  background: var(--err);
+}
+
+.job-progress.is-cancelled .job-progress-bar,
+.run-banner.is-cancelled .run-banner-progress .bar,
+#job-drawer.is-cancelled .progress .bar {
+  background: var(--warn);
 }
 
 .task-card.flash {

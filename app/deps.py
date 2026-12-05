@@ -6,7 +6,7 @@ import threading
 from dataclasses import dataclass, field
 
 from lite_rag import meta as meta_mod
-from lite_rag.runner import JobManager
+from workflow.runner import JobManager
 
 
 @dataclass

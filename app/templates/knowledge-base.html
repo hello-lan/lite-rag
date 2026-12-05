@@ -25,6 +25,17 @@
     </div>
   </div>
 
+  <div class="job-progress hidden" id="schema-job-progress" data-job-progress>
+    <div class="job-progress-head">
+      <span class="job-status pending" data-progress-status>排队中</span>
+      <span class="job-progress-percent" data-progress-percent>处理中</span>
+    </div>
+    <div class="job-progress-track" data-progress-track>
+      <div class="job-progress-bar" data-progress-bar></div>
+    </div>
+    <div class="job-progress-message" data-progress-message aria-live="polite"></div>
+  </div>
+
   <div id="stale-note" class="notice warn small" hidden>
     <b>查询接口还是旧结构。</b>新字段已在配置里生效，但接口文档和筛选参数要重启服务（<span class="mono">python -m app</span>）后才会更新。
   </div>

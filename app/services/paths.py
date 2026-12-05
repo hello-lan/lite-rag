@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 
 DEFAULTS = {
     "raw_annual_dir": "corpus/01_raw/annual_reports",

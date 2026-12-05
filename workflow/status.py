@@ -1,4 +1,4 @@
-"""流水线状态聚合：知识库定义 → 语料准备 → 向量化入库 → 检索验证。
+"""工作流状态聚合：知识库定义 → 语料准备 → 向量化入库 → 检索验证。
 
 只读文件、sqlite 和 Chroma 的元信息，不加载 embedding 模型。
 阶段由 tasks.yaml 的 inputs/outputs 通配计数驱动，新增任务不用改这里。
@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from lite_rag import schema as schema_mod
-from lite_rag import tasks as tasks_mod
-from lite_rag.config import ROOT, resolve_path
+from common.config import ROOT, resolve_path
 from lite_rag.store import CHUNK_TABLES, bm25_paths
+from workflow import tasks as tasks_mod
 
 CACHE_TTL = 4.0
 _CACHE: dict[tuple[str, ...], tuple[float, dict[str, Any]]] = {}

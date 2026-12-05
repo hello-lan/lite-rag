@@ -7,6 +7,58 @@
 
   const esc = (value) => RAG.escape(value === null || value === undefined ? "" : value);
 
+  function renderTaskResult(target, job) {
+    if (!target) return;
+    const result = job && job.result;
+    if (!result || typeof result.total !== "number") {
+      target.innerHTML = "";
+      target.classList.add("hidden");
+      return;
+    }
+    const failed = Number(result.failed) || 0;
+    const failures = Array.isArray(result.failures) ? result.failures : [];
+    const failureList = failures.length
+      ? `<details class="task-result-failures">
+          <summary>失败 ${failures.length} 个</summary>
+          <ul>${failures
+            .map(
+              (item) =>
+                `<li><code>${esc(item.input)}</code>：${esc(item.message || "处理失败")}</li>`
+            )
+            .join("")}</ul>
+        </details>`
+      : "";
+    target.classList.remove("hidden");
+    target.innerHTML = `<div class="notice ${failed ? "err" : "ok"}">
+        <b>共 ${RAG.fmtNum(result.total)} 个</b>：
+        成功 ${RAG.fmtNum(result.succeeded)}，
+        失败 ${RAG.fmtNum(result.failed)}，
+        跳过 ${RAG.fmtNum(result.skipped)}
+      </div>${failureList}`;
+  }
+
+  function startCardJob(card, response, title, onDone) {
+    const progress = card.querySelector("[data-job-progress]");
+    const resultBox = card.querySelector("[data-task-result]");
+    if (progress) {
+      progress.classList.remove("hidden");
+      if (response.job) RAG.paintProgress(progress, response.job);
+    }
+    return RAG.startJob(response, {
+      title,
+      onUpdate: (job) => {
+        if (progress) RAG.paintProgress(progress, job);
+        renderTaskResult(resultBox, job);
+      },
+      onDone: (job) => {
+        if (progress) RAG.paintProgress(progress, job);
+        renderTaskResult(resultBox, job);
+        RAG.loadFlowBar(true);
+        if (onDone) onDone(job);
+      },
+    });
+  }
+
   const TYPE_LABEL = {
     text: "文本",
     int: "整数",
@@ -15,6 +67,8 @@
     codes: "代码列表",
     enum: "枚举",
     file_path: "文件路径",
+    directory_path: "文件夹路径",
+    path: "文件或文件夹",
   };
 
   function fieldId(task, param) {
@@ -24,6 +78,7 @@
   function renderField(task, param) {
     const id = fieldId(task, param);
     const required = param.required ? ' <span class="req">*</span>' : "";
+    const ariaRequired = param.required ? ' aria-required="true"' : "";
     const help = param.help ? `<div class="muted small">${RAG.escape(param.help)}</div>` : "";
     let control = "";
     if (param.type === "bool") {
@@ -34,17 +89,38 @@
     }
     if (param.type === "enum") {
       const options = (param.values || [])
-        .map((value) => `<option value="${RAG.escape(value)}">${RAG.escape(value)}</option>`)
+        .map(
+          (value) =>
+            `<option value="${RAG.escape(value)}"${
+              String(value) === String(param.default ?? "") ? " selected" : ""
+            }>${RAG.escape(value)}</option>`
+        )
         .join("");
-      control = `<select id="${id}" data-param="${RAG.escape(param.name)}" data-type="enum">
+      control = `<select id="${id}" data-param="${RAG.escape(param.name)}" data-type="enum"${ariaRequired}>
           <option value="">不指定</option>${options}
         </select>`;
-    } else if (param.type === "file_path") {
+    } else if (
+      param.type === "file_path" ||
+      param.type === "directory_path" ||
+      param.type === "path"
+    ) {
+      const directory = param.type === "directory_path";
+      const anyPath = param.type === "path";
+      const placeholder = directory
+        ? "项目内文件夹路径"
+        : anyPath
+          ? "项目内文件或文件夹路径"
+          : "项目内文件路径";
+      const buttonLabel = directory
+        ? "选择文件夹…"
+        : anyPath
+          ? "选择文件或文件夹…"
+          : "选择文件…";
       control = `<div class="path-input-row">
-          <input id="${id}" type="text" placeholder="项目内文件路径"
-            data-param="${RAG.escape(param.name)}" data-type="file_path"
-            value="${RAG.escape(param.default ?? "")}">
-          <button type="button" data-browse-file>选择文件…</button>
+          <input id="${id}" type="text" placeholder="${placeholder}"
+            data-param="${RAG.escape(param.name)}" data-type="${param.type}"
+            value="${RAG.escape(param.default ?? "")}"${ariaRequired}>
+          <button type="button" data-browse-path="${param.type}">${buttonLabel}</button>
         </div>`;
     } else if (param.type === "int" || param.type === "float") {
       const min = param.min === null || param.min === undefined ? "" : ` min="${param.min}"`;
@@ -52,14 +128,20 @@
       const step = param.type === "float" ? ' step="0.1"' : ' step="1"';
       control = `<input id="${id}" type="number"${min}${max}${step} data-param="${RAG.escape(
         param.name
-      )}" data-type="${param.type}" value="${RAG.escape(param.default ?? "")}">`;
+      )}" data-type="${param.type}" value="${RAG.escape(param.default ?? "")}"${ariaRequired}>`;
     } else {
       const placeholder = param.type === "codes" ? "逗号分隔，例如 600519,000001" : "";
       control = `<input id="${id}" type="text" placeholder="${RAG.escape(placeholder)}" data-param="${RAG.escape(
         param.name
-      )}" data-type="${RAG.escape(param.type)}" value="${RAG.escape(param.default ?? "")}">`;
+      )}" data-type="${RAG.escape(param.type)}" value="${RAG.escape(param.default ?? "")}"${ariaRequired}>`;
     }
-    return `<div class="field${param.type === "file_path" ? " full" : ""}">
+    return `<div class="field${
+      param.type === "file_path" ||
+      param.type === "directory_path" ||
+      param.type === "path"
+        ? " full"
+        : ""
+    }">
         <label for="${id}">${RAG.escape(param.label)}${required}</label>
         ${control}${help}
       </div>`;
@@ -190,6 +272,7 @@
         </div>
       </details>
       <div class="ingest-result hidden" data-ingest-result></div>
+      ${RAG.progressMarkup()}
       <div class="task-actions">
         <button type="button" data-ingest-check>测试文件格式</button>
         <button class="primary" type="button" data-ingest-run>运行</button>
@@ -294,12 +377,8 @@
         });
         runButton.disabled = false;
         runButton.textContent = "运行";
-        RAG.startJob(response, {
-          title: task.label,
-          onDone: () => {
-            RAG.loadFlowBar(true);
-            if (opts.onDone) opts.onDone();
-          },
+        startCardJob(card, response, task.label, () => {
+          if (opts.onDone) opts.onDone();
         });
       } catch (err) {
         runButton.disabled = false;
@@ -346,6 +425,7 @@
           </div>
         </div>
       </details>
+      ${RAG.progressMarkup()}
       <div class="task-actions">
         <button class="primary" type="button" data-upload-run>上传</button>
         <span class="muted small" data-hint>已上传 ${RAG.fmtNum(task.outputs_count || 0)} 份 PDF</span>
@@ -357,6 +437,7 @@
     const overwrite = card.querySelector('[data-upload="overwrite"]');
     const hint = card.querySelector("[data-hint]");
     const button = card.querySelector("[data-upload-run]");
+    const progress = card.querySelector("[data-job-progress]");
 
     button.addEventListener("click", async () => {
       const code = stock.value.trim();
@@ -372,6 +453,13 @@
       button.textContent = "上传中…";
       hint.className = "muted small";
       hint.textContent = "上传 0%";
+      progress.classList.remove("hidden");
+      RAG.paintProgress(progress, {
+        status: "running",
+        progress: 0,
+        progress_mode: "determinate",
+        message: "正在上传文件",
+      });
       try {
         const form = new FormData();
         form.append("file", file);
@@ -379,6 +467,18 @@
         form.append("overwrite", overwrite.checked ? "true" : "false");
         const result = await RAG.postForm("/api/upload", form, (ratio) => {
           hint.textContent = `上传 ${Math.round(ratio * 100)}%`;
+          RAG.paintProgress(progress, {
+            status: "running",
+            progress: ratio,
+            progress_mode: "determinate",
+            message: `正在上传 ${Math.round(ratio * 100)}%`,
+          });
+        });
+        RAG.paintProgress(progress, {
+          status: "succeeded",
+          progress: 1,
+          progress_mode: "determinate",
+          message: result.path,
         });
         hint.textContent = `${result.filename} · ${RAG.fmtSize(result.size)} → ${result.path}`;
         RAG.toast(
@@ -390,6 +490,12 @@
         fileInput.value = "";
         if (opts.onDone) opts.onDone();
       } catch (err) {
+        RAG.paintProgress(progress, {
+          status: "failed",
+          progress: 0,
+          progress_mode: "indeterminate",
+          error: err.message,
+        });
         hint.textContent = err.message;
         hint.className = "muted small err-text";
         RAG.toast(err.message, "error");
@@ -427,8 +533,8 @@
         ? '<button type="button" data-edit>编辑</button>'
         : "";
     const body = params.length
-      ? `<details class="task-details">
-          <summary>参数 <span class="muted small">${params.length} 项</span></summary>
+      ? `<details class="task-details"${params.some((param) => param.required) ? " open" : ""}>
+          <summary>填写执行参数 <span class="muted small">${params.length} 项</span></summary>
           <div class="form-grid">${formItems}</div>
         </details>`
       : '<div class="muted small">没有参数</div>';
@@ -439,27 +545,41 @@
           <div class="muted small">${command}</div>
         </div>
         <div class="task-tags">
-          <span class="badge">${RAG.escape(TYPE_LABEL[task.kind] || task.kind)}</span>
+          <span class="badge">${RAG.escape(
+            task.file_worker ? "逐文件任务" : TYPE_LABEL[task.kind] || task.kind
+          )}</span>
           ${source}
         </div>
       </div>
       ${task.description ? `<p class="muted small task-desc">${RAG.escape(task.description)}</p>` : ""}
       ${body}
+      ${RAG.progressMarkup()}
+      <div class="task-result hidden" data-task-result></div>
       <div class="task-actions">
         <button class="primary" type="button" data-run>运行</button>
         ${edit}
         <span class="muted small" data-hint>${counts}</span>
       </div>`;
-    card.querySelectorAll("[data-browse-file]").forEach((browseButton) => {
+    card.querySelectorAll("[data-browse-path]").forEach((browseButton) => {
       browseButton.addEventListener("click", () => {
         const input = browseButton
           .closest(".path-input-row")
           .querySelector("input[data-param]");
-        if (typeof RAG.openFilePicker !== "function") {
-          RAG.toast("文件选择器脚本没有加载，请刷新页面", "error");
+        const directory = browseButton.dataset.browsePath === "directory_path";
+        const anyPath = browseButton.dataset.browsePath === "path";
+        const picker = directory
+          ? RAG.openFolderPicker
+          : anyPath
+            ? RAG.openPathPicker
+            : RAG.openFilePicker;
+        if (typeof picker !== "function") {
+          RAG.toast(
+            `${directory ? "文件夹" : anyPath ? "路径" : "文件"}选择器没有加载，请刷新页面`,
+            "error"
+          );
           return;
         }
-        RAG.openFilePicker(input.value.trim(), (selected) => {
+        picker(input.value.trim(), (selected) => {
           input.value = selected;
           input.dispatchEvent(new Event("input", { bubbles: true }));
         });
@@ -471,7 +591,28 @@
     if (editButton) {
       editButton.addEventListener("click", () => opts.onEdit(task));
     }
+    function firstMissingRequired() {
+      for (const param of params) {
+        if (!param.required || param.type === "bool") continue;
+        const input = card.querySelector(
+          `[data-param="${CSS.escape(param.name)}"]`
+        );
+        if (input && String(input.value || "").trim()) continue;
+        return { input, param };
+      }
+      return null;
+    }
     button.addEventListener("click", async () => {
+      const missing = firstMissingRequired();
+      if (missing) {
+        const details = card.querySelector("details.task-details");
+        if (details) details.open = true;
+        if (missing.input) missing.input.focus();
+        hint.textContent = `请先填写 ${missing.param.label}`;
+        hint.className = "muted small err-text";
+        RAG.toast(`请先填写 ${missing.param.label}`, "error");
+        return;
+      }
       const values = RAG.taskValues(card);
       button.disabled = true;
       button.textContent = "提交中…";
@@ -479,12 +620,8 @@
         const response = await RAG.post(`/api/tasks/${encodeURIComponent(task.id)}`, { values });
         button.textContent = "运行";
         button.disabled = false;
-        RAG.startJob(response, {
-          title: task.label,
-          onDone: () => {
-            RAG.loadFlowBar(true);
-            if (opts.onDone) opts.onDone();
-          },
+        startCardJob(card, response, task.label, () => {
+          if (opts.onDone) opts.onDone();
         });
       } catch (err) {
         button.textContent = "运行";
@@ -535,15 +672,19 @@
     }
     tbody.innerHTML = runs
       .map(
-        (run) => `<tr>
+        (run) => {
+          const rawNote = String(run.error || run.message || "");
+          const note = /退出码/.test(rawNote) ? "执行未完成" : rawNote;
+          return `<tr>
           <td>${RAG.escape(run.label || run.task_id || run.kind)}</td>
           <td><span class="job-status ${RAG.escape(run.status)}">${RAG.escape(
             RAG.jobLabel(run.status)
           )}</span></td>
           <td class="small">${RAG.fmtDuration(run.started_at, run.finished_at)}</td>
           <td class="small">${RAG.fmtTime(run.created_at)}</td>
-          <td class="small wrap">${RAG.escape(run.error || run.message || "")}</td>
-        </tr>`
+          <td class="small wrap">${RAG.escape(note)}</td>
+        </tr>`;
+        }
       )
       .join("");
   };

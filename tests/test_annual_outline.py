@@ -19,6 +19,8 @@ from scripts.split_annual_reports import (
     build_chunks,
     extract_toc_entries,
     find_title_pos,
+    guess_heading_depth,
+    looks_like_heading,
     refine_outline_with_llm,
     split_pdf,
     title_similarity,
@@ -536,6 +538,20 @@ class AnnualOutlineCandidateTests(unittest.TestCase):
                 ("第二节 公司简介和主要财务指标", "一、公司信息"),
             ],
         )
+
+    def test_dates_amounts_and_percentages_are_not_headings(self) -> None:
+        for text in ("12 月31 日", "2025 年12 月31 日", "58,655", "1.10%", "100.00%"):
+            with self.subTest(text=text):
+                line = self._line(1, 0, text, size=9.96)
+                self.assertEqual(guess_heading_depth(text), -1)
+                self.assertFalse(looks_like_heading(line, body_size=9.96))
+
+    def test_real_numbered_heading_still_requires_heading_style(self) -> None:
+        small = self._line(2, 0, "1、同时按照国际会计准则披露", size=10)
+        heading = self._line(3, 0, "1、同时按照国际会计准则披露", size=12)
+        self.assertEqual(guess_heading_depth("1、同时按照国际会计准则披露"), 1)
+        self.assertFalse(looks_like_heading(small, body_size=10))
+        self.assertTrue(looks_like_heading(heading, body_size=10))
 
     def test_every_chunk_has_heading_and_respects_size_limit(self) -> None:
         attendees = "；".join(f"机构{i}-研究员{i}" for i in range(120))

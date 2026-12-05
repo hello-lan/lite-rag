@@ -3,7 +3,8 @@
 ## Project Structure & Module Organization
 
 - `main.py` is the CLI entry point. `app/` contains the FastAPI service, routes (`app/api/`), services, Jinja templates, JavaScript, and CSS.
-- `lite_rag/` contains ingestion, schema, task, storage, search, and answer logic. `common/` holds shared LLM utilities; `scripts/` contains corpus download, extraction, and splitting tools.
+- `workflow/` contains task declarations, job execution, and pipeline-status orchestration. It may depend on `lite_rag`, but `lite_rag` must not depend on `workflow`.
+- `lite_rag/` contains ingestion, schema, storage, search, and answer logic. `common/` holds project configuration and shared LLM utilities; `scripts/` contains corpus download, extraction, and splitting tools.
 - `tests/` contains `unittest` suites. Declarative configuration lives in `config.yaml`, `schema.yaml`, and `tasks.yaml`.
 - `corpus/`, `data/`, `models/`, and `.env` are local or generated assets and should not be committed.
 
@@ -25,6 +26,8 @@ There is no compiled build step. Use `python main.py schema check` and `python m
 Use 4-space indentation, PEP 8, `from __future__ import annotations`, type hints, and short docstrings. Name modules and functions with `snake_case`, classes with `PascalCase`, and constants with `UPPER_SNAKE_CASE`. Keep configuration keys lowercase with underscores. No formatter, linter, or coverage threshold is configured; keep changes consistent with surrounding code.
 
 Prefer extending `schema.yaml` and `tasks.yaml` over hard-coding corpus or task behavior. Task commands must remain argument lists and scripts must live under `scripts/` or `tools/`.
+
+Reusable processing tasks should expose `--input <file>` and `--output <directory>`. Workflow expands file-vs-directory inputs, runs the script once per file, and computes progress/results. Scripts must not import workflow code, recurse the selected directory, or print a custom progress protocol; see `scripts/task_template.py`.
 
 ## Testing Guidelines
 

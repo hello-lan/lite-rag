@@ -511,14 +511,28 @@
     state.jobRunning = true;
     setBusy(true, runningLabel);
     el("ingest-outcome").classList.add("hidden");
+    const progress =
+      taskId === "reembed" ? el("reembed-job-progress") : el("ingest-job-progress");
+    if (progress) {
+      progress.classList.remove("hidden");
+      RAG.paintProgress(progress, {
+        status: "pending",
+        progress: 0,
+        progress_mode: "indeterminate",
+        message: "正在提交任务",
+      });
+    }
     try {
       const response = await RAG.post(`/api/tasks/${encodeURIComponent(taskId)}`, { values });
+      if (progress && response.job) RAG.paintProgress(progress, response.job);
       RAG.startJob(response, {
         title,
         onUpdate: (job) => {
           setJobState(job.status === "pending" ? "排队中" : runningLabel, "warn");
+          if (progress) RAG.paintProgress(progress, job);
         },
         onDone: async (job) => {
+          if (progress) RAG.paintProgress(progress, job);
           state.jobRunning = false;
           setBusy(false);
           if (job.status === "succeeded") {
@@ -535,6 +549,14 @@
       state.jobRunning = false;
       setBusy(false);
       setJobState("提交失败", "err");
+      if (progress) {
+        RAG.paintProgress(progress, {
+          status: "failed",
+          progress: 0,
+          progress_mode: "indeterminate",
+          error: err.message,
+        });
+      }
       setMessage(
         taskId === "reembed" ? el("reembed-result") : el("ingest-run-hint"),
         err.message,

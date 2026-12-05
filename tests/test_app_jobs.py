@@ -6,7 +6,7 @@ import logging
 import time
 import unittest
 
-from app.services.jobs import JobManager
+from app.services.jobs import Job, JobManager
 
 
 def wait_for(manager: JobManager, predicate, timeout: float = 5.0) -> bool:
@@ -29,6 +29,20 @@ class JobManagerTests(unittest.TestCase):
         self.rag_log.setLevel(self._old_level)
         self.manager.wait_idle(5)
 
+    def test_progress_starts_indeterminate_and_becomes_determinate(self) -> None:
+        job = Job("demo")
+        self.assertEqual(job.snapshot()["progress_mode"], "indeterminate")
+
+        job.set_progress(0.42, "处理中")
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress"], 0.42)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
+
+        job.set_indeterminate("等待下一步")
+        snapshot = job.snapshot()
+        self.assertEqual(snapshot["progress_mode"], "indeterminate")
+        self.assertEqual(snapshot["message"], "等待下一步")
+
     def test_success_captures_stdout_and_logging(self) -> None:
         def task(job, params):
             print("任务 stdout")
@@ -43,6 +57,7 @@ class JobManagerTests(unittest.TestCase):
         self.assertEqual(snapshot["status"], "succeeded")
         self.assertEqual(snapshot["result"], {"ok": True, "input": 7})
         self.assertEqual(snapshot["progress"], 1.0)
+        self.assertEqual(snapshot["progress_mode"], "determinate")
         lines = [item["line"] for item in snapshot["logs"]]
         self.assertIn("任务 stdout", lines)
         self.assertIn("任务 logging", lines)

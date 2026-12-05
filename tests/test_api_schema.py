@@ -14,7 +14,7 @@ import yaml
 
 from app import schemas
 from lite_rag import schema as schema_mod
-from lite_rag.config import ROOT
+from common.config import ROOT
 
 REAL_SCHEMA = ROOT / "schema.yaml"
 

@@ -30,13 +30,16 @@ app/                         服务：查询接口、任务接口、库内检视
   api/                       query、pipeline、data、pages 四组路由
   services/                  上传与只读浏览（下载/切分/导入已迁到 scripts + tasks.yaml）
   templates/ static/         Jinja2 页面、原生 JS 和 CSS
-lite_rag/                    知识库、检索、回答；只导入已切分 JSON
-  schema.py                  schema.yaml 的加载、校验、DDL 差异
+workflow/                    项目工作流层；可依赖 lite_rag，反向不成立
   tasks.py                   tasks.yaml 的加载、argv 构建、子进程与内置动作
   runner.py                  任务队列、进度、取消、运行记录
   status.py                  流水线状态聚合（由 tasks.yaml 的 inputs/outputs 驱动）
-common/                      公共模块：切分脚本和查询服务共用的大模型调用封装
+lite_rag/                    知识库、检索、回答；只导入已切分 JSON
+  schema.py                  schema.yaml 的加载、校验、DDL 差异
+common/                      公共基础：项目配置、脚本与查询服务共用的大模型调用封装
+  config.py                  config.yaml、.env、日志和相对路径解析
 scripts/                     切分、抽取、采集（年报/互动易等）
+  task_template.py           标准单文件任务的最小示例
 ```
 
 `corpus/02_processed/` 放加工中的原文或中间结果；入库只认 `corpus/03_splited/` 里的预切分 JSON。JSON 的 `meta` 决定公司、年份、章节等字段。
@@ -104,16 +107,20 @@ python main.py schema apply --reset  # 删列、改类型、改正文列名时�
 
 ## 任务（`tasks.yaml`）
 
-语料准备和向量化入库从“页面写死的按钮”变成声明式任务。一条任务 = 一条命令 + 参数 + 产出：
+语料准备和向量化入库使用声明式任务。推荐把任务写成“单文件处理器”：脚本处理一个输入文件，
+平台负责目录发现、逐个调用、进度和结果统计。一条年报任务可以这样声明：
 
 ```yaml
 tasks:
-  - id: split_annual
+  - id: split_annual_reports
     stage: prepare
     label: 年报切分
     command: [scripts/split_annual_reports.py]
+    input_extensions: [.pdf]
+    dedupe_inputs: false
     params:
-      codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
+      input:         {label: 年报 PDF 文件或目录, type: path, flag: --input, required: true}
+      output:        {label: JSON 输出目录, type: directory_path, flag: --output, required: true}
       dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
       outline_strategy: {label: 目录定位策略, type: enum, flag: --outline-strategy,
                          values: [auto, bookmark, toc, search], default: auto}
@@ -121,25 +128,42 @@ tasks:
       llm:           {label: 用模型补标题, type: bool, flag: --llm}
       allow_fulltext_fallback: {label: 允许全文回退, type: bool, flag: --allow-fulltext-fallback}
       force:         {label: 强制重跑, type: bool, flag: --force}
-      skip_duplicate_pdfs: {label: 跳过重复 PDF, type: bool, flag: --skip-duplicate-pdfs}
     inputs:  [corpus/01_raw/annual_reports/**/*.pdf]
     outputs: [corpus/03_splited/annual_reports/**/*.json]
 ```
 
-`command` 永远是 argv 列表，不经过 shell；可执行文件限定在 `scripts/`、`tools/` 下。参数类型支持 `text`、`int`、`float`、`bool`、`codes`、`enum`，`required` / `min` / `max` / `values` 会同时用于页面表单和 CLI 校验。`kind: builtin` 的任务由程序实现：`upload`、`ingest`、`reembed`、`schema_apply`。
+当任务同时包含名为 `input` 的 `path` 参数和名为 `output` 的 `directory_path` 参数时，
+平台会自动启用逐文件模式。脚本只需要实现最小约定：
 
-脚本可以用 stdout 报告进度和结果（可选）：
-
-```
-@@PROGRESS 0.42 正在切分 3/10
-@@RESULT {"documents": 10, "chunks": 320}
+```powershell
+python scripts/task_template.py --input <单个文件> --output <输出目录>
 ```
 
-没有这两行就显示不定进度。退出码非 0 视为失败，stderr 折进任务日志；取消会 terminate 进程，3 秒不退则 `taskkill /T /F`（Windows）。运行记录写到 `data/runs/index.jsonl`，Web 与 CLI 共用。
+脚本不需要导入平台代码，也不需要报告进度。选择单个文件时脚本执行一次；选择目录时平台递归展开文件，
+按 `input_extensions` 筛选，逐个传绝对路径给 `--input`。每份文件处理前后比较输出目录：有文件新增或更新算成功，
+没有变化算跳过，脚本报错算失败。`dedupe_inputs: true` 会按 SHA-256 跳过内容重复的文件。
+
+页面的任务完成状态和文件结果分开显示：顶部只显示“已完成”，下面显示总数、成功、失败和跳过；
+失败文件会列出文件名和业务错误原因，不展示子进程退出码。
+
+`command` 永远是 argv 列表，不经过 shell；可执行文件限定在 `scripts/`、`tools/` 下。参数类型支持
+`text`、`int`、`float`、`bool`、`codes`、`enum`、`file_path`、`directory_path`、`path`，
+`required` / `min` / `max` / `values` 会同时用于页面表单和 CLI 校验。
+`kind: builtin` 的任务由程序实现：`upload`、`ingest`、`reembed`、`schema_apply`。
+
+不使用标准输入输出约定的旧脚本仍然可以整体执行，并可选输出：
+
+```
+@@PROGRESS 0.42 正在处理
+@@RESULT {"documents": 10}
+```
+
+取消逐文件任务时会终止当前脚本并停止后续文件。运行记录写到 `data/runs/index.jsonl`，Web 与 CLI 共用。
 
 ```powershell
 python main.py task list
-python main.py task run split_annual --codes=600519 --dump_segments=true
+python main.py task run split_annual_reports --input=corpus/01_raw/annual_reports --output=corpus/03_splited/annual_reports
+python main.py task run split_annual_reports --input=corpus/01_raw/annual_reports/000333/000333_2025年年度报告_2025.pdf --output=corpus/03_splited/annual_reports
 python main.py task run ingest --mode=bm25_only
 python main.py status --json
 ```
@@ -153,6 +177,7 @@ python main.py status --json
 - 加载时先读 `tasks.yaml`，再叠加 `tasks.local.yaml`；同名 id 的脚本任务会被本地版本覆盖，`ingest`、`reembed`、`schema_apply`、`upload` 等内置任务不能覆盖。
 - 保存前会走和 `tasks.yaml` 同一套校验：`command` 只能指向 `scripts/`、`tools/` 下的文件，参数类型、范围、必填项照常检查，写文件用临时文件 + `os.replace`，不会留下半截配置。
 - 页面上「扫描参数并预填」用 AST 静态解析脚本里的 `add_argument`，把 `type`、`choices`、`action="store_true"`、`required`、`default`、`help` 映射成参数定义。它不会执行脚本，循环或变量拼出来的参数读不到，会提示手动补充。
+- 脚本同时暴露 `--input` 和 `--output` 时，输入会自动识别为“文件或文件夹”，输出识别为文件夹；高级设置还可以限制目录内扩展名和是否按内容去重。
 - 参数仍以手动声明为准：扫描只填空缺项，不覆盖已填内容。保存后 `tasks.yaml` 的注释和格式完全不动；删掉最后一条本地任务时 `tasks.local.yaml` 会一并移除。
 - 参数行按类型收拢字段：只有「枚举」才有枚举值，只有「整数/小数」才有 min/max，只有「代码列表」才有「重复传参」，「开关」不接取值。保存时也只写与类型相关的键，不会留下 `min: null` 这类无用配置。
 - 「类型」和「命令行参数（flag）」是两件事：类型决定值怎么带，flag 决定命令里那个开关叫什么。每一行下面都会实时显示拼接结果，例如 `--stock 600519,000001`、勾选重复后 `--code 600519 --code 000001`、开关类型只拼 `--dump-segments`。
@@ -175,10 +200,16 @@ python scripts/crawl_qa.py --code 600519 --output corpus/02_processed/investor_m
 
 ```powershell
 # 只生成目录清单，不写正式切分 JSON
-python scripts/split_annual_reports.py --code 600519 --outline-only --dump-segments
+python scripts/split_annual_reports.py `
+  --input corpus/01_raw/annual_reports/600519/600519_2025年年度报告_2025.pdf `
+  --output corpus/03_splited/annual_reports `
+  --outline-only --dump-segments
 
 # 目录信息不足时，只把本地候选标题行交给模型
-python scripts/split_annual_reports.py --code 600519 --llm
+python scripts/split_annual_reports.py `
+  --input corpus/01_raw/annual_reports/600519/600519_2025年年度报告_2025.pdf `
+  --output corpus/03_splited/annual_reports `
+  --llm
 ```
 
 每份 PDF 的中间目录会生成 `outline.json`，其中每个锚点都有页码、起止行号、标题路径、识别来源和置信度。使用 `--outline-only` 或 `--dump-segments` 时还会生成 `lines.jsonl`，可按全文行号检查标题。正式切分仍写到 `corpus/03_splited/annual_reports/`，JSON 字段不变；split 标记升级为 `annual-outline-v6`，重跑后需要执行 `ingest-split`。
@@ -198,7 +229,8 @@ anchors:
 
 页码和行号都是 1-based。只有显式传 `--allow-fulltext-fallback` 才会在目录完全不可用时整篇滑窗；扫描版 PDF 当前不做 OCR。
 
-脚本会把 PDF SHA-256、override、目录策略和切分参数写入 `outline.json`。输入和产物未变化时直接跳过；需要强制重建时传 `--force`。同一批存在字节完全相同的 PDF 时，可传 `--skip-duplicate-pdfs` 只保留第一份。
+脚本会把 PDF SHA-256、override、目录策略和切分参数写入 `outline.json`。输入和产物未变化时直接跳过；
+需要强制重建时传 `--force`。目录任务中如有字节完全相同的 PDF，可在任务高级设置里开启“相同内容只处理第一份”。
 
 ## 入库（只导入已切分 JSON）
 
@@ -344,7 +376,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 打开概览就能看到当前卡在哪一步：结构有差异（或还没建表）时引导去应用结构；没有 PDF 时引导去准备；有 PDF 但缺 JSON 时引导去切分；有 JSON 未入库、BM25 缺失、向量条数或 embedding 模型不一致时引导去入库；都就绪后引导去库内检视看数据、到 RAG 问答验证效果。
 
-下载、切分、导入、重算向量、应用结构都放进后台任务队列，串行执行。页面顶部的任务横幅会显示服务端正在跑的任务，右下角面板显示完整进度和日志，可以取消；离开页面任务会继续跑。任务运行记录写在 `data/runs/index.jsonl`，服务重启后仍能看到历史。
+下载、切分、导入、重算向量、应用结构都放进后台任务队列，串行执行。任务发起处、页面顶部的任务横幅和右下角详情面板会同步显示确定百分比或不定进度、当前阶段和日志，可以取消；离开页面任务会继续跑。任务运行记录写在 `data/runs/index.jsonl`，服务重启后仍能看到历史。
 
 导入或重算向量期间查询接口返回 503（detail 为「向量化入库正在进行…」），避免 BM25 / Chroma 正在重写时并发读取。`GET /health` 的 `index_busy` 和 `active_job` 可以判断当前状态。
 
@@ -368,7 +400,7 @@ Invoke-RestMethod http://127.0.0.1:8100/financial_report/retrieve -Method Post -
 
 `/api/pipeline/status` 返回四个阶段的状态和数量、`next_step`、`todo`、`counts` 和 `index` 明细，供概览、流程条和导入预检共用；阶段由 `tasks.yaml` 的 `inputs` / `outputs` 通配计数生成，新增任务不用改代码。它只读文件与元信息，不加载 embedding 模型。`/api/stats` 的每个 `db.scopes[scope]` 还包含对应的 Chroma collection、向量条数、计数是否未知，以及 sqlite 中记录的 embedding 模型列表。
 
-`/api/tasks/{task_id}` 提交的任务和 `python main.py task run <id>` 走同一条 argv；上传只写 `corpus/`，内置的 `ingest`、`reembed`、`schema_apply` 会改 sqlite / Chroma / BM25。
+`/api/tasks/{task_id}` 提交的任务和 `python main.py task run <id>` 走同一条 argv；上传只写 `corpus/`，内置的 `ingest`、`reembed`、`schema_apply` 会改 sqlite / Chroma / BM25。任务快照在 `progress` 之外还包含 `progress_mode`：`determinate` 表示百分比可信，`indeterminate` 表示界面应显示不定进度。
 
 `config.yaml` 里的 `paths.raw_annual_dir`、`paths.split_annual_dir`、`paths.segments_annual_dir` 决定三个目录，`app.max_upload_mb` 和 `app.page_size` 决定上传上限与默认分页条数。表名、BM25 文件名和 collection 名不再写进 `config.yaml`，由 `schema.yaml` 推导。
 

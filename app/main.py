@@ -20,7 +20,7 @@ from app.api.pipeline import build_pipeline_router
 from app.api.query import build_query_router
 from app.deps import AppState
 from app.responses import UTF8JSONResponse
-from lite_rag.config import configure_stdio, load_config, log
+from common.config import configure_stdio, load_config, log
 from lite_rag.store import get_model, keep_model_loaded, release_model
 
 APP_DIR = Path(__file__).resolve().parent

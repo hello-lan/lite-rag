@@ -1,4 +1,4 @@
-"""读取 config.yaml，并把相对路径解析到项目根目录。"""
+"""项目级配置：读取 config.yaml，并把相对路径解析到项目根目录。"""
 
 from __future__ import annotations
 

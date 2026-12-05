@@ -13,7 +13,7 @@ from typing import Any
 
 from app.services.paths import annual_path
 from lite_rag import schema as schema_mod
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 from lite_rag.store import (
     CHUNK_TABLES,
     chunk_select_columns,

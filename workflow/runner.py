@@ -1,4 +1,4 @@
-"""任务队列：单工作线程串行执行，进度、日志、取消都在这里。
+"""工作流任务队列：单工作线程串行执行，进度、日志、取消都在这里。
 
 Web 与 CLI 共用。运行记录追加到 ``data/runs/index.jsonl``，服务重启后还能看到历史。
 """
@@ -16,7 +16,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 
 LOG_LIMIT = 5000
 _MAX_LINE = 4000
@@ -44,6 +44,7 @@ class Job:
         self.params = dict(params or {})
         self.status = "pending"
         self.progress = 0.0
+        self.progress_mode = "indeterminate"
         self.message = ""
         self.result: Any = None
         self.error: str | None = None
@@ -71,9 +72,22 @@ class Job:
                 if len(self._logs) > LOG_LIMIT:
                     del self._logs[: len(self._logs) - LOG_LIMIT]
 
-    def set_progress(self, value: float, message: str | None = None) -> None:
+    def set_progress(
+        self,
+        value: float,
+        message: str | None = None,
+        *,
+        determinate: bool = True,
+    ) -> None:
         with self._lock:
             self.progress = max(0.0, min(1.0, float(value)))
+            self.progress_mode = "determinate" if determinate else "indeterminate"
+            if message is not None:
+                self.message = message
+
+    def set_indeterminate(self, message: str | None = None) -> None:
+        with self._lock:
+            self.progress_mode = "indeterminate"
             if message is not None:
                 self.message = message
 
@@ -106,6 +120,7 @@ class Job:
                 "params": self.params,
                 "status": self.status,
                 "progress": round(self.progress, 4),
+                "progress_mode": self.progress_mode,
                 "message": self.message,
                 "result": self.result,
                 "error": self.error,
@@ -219,7 +234,7 @@ class JobManager:
 
     def submit_task(self, task_id: str, values: dict[str, Any] | None = None) -> Job:
         """按 tasks.yaml 跑一条任务：脚本走子进程，内置动作在当前进程执行。"""
-        from lite_rag.tasks import load_tasks, run_task
+        from workflow.tasks import load_tasks, run_task
 
         task = load_tasks().get(task_id)
         index_busy = task.builtin in ("ingest", "reembed", "schema_apply")
@@ -295,6 +310,7 @@ class JobManager:
                 "label",
                 "status",
                 "progress",
+                "progress_mode",
                 "message",
                 "error",
                 "created_at",
@@ -356,7 +372,7 @@ class JobManager:
         try:
             job.status = "running"
             job.started_at = time.time()
-            job.set_progress(0.0, "开始执行")
+            job.set_indeterminate("开始执行")
             if job.fn is None:
                 raise RuntimeError("任务函数缺失")
             with redirect_stdout(stream), redirect_stderr(stream):
@@ -387,7 +403,7 @@ class JobManager:
             self._index_busy.clear()
             self._append_history(job)
             try:
-                from lite_rag.status import invalidate
+                from workflow.status import invalidate
 
                 invalidate()
             except Exception:  # noqa: BLE001 - 清缓存失败不影响任务结果

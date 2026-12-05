@@ -145,6 +145,74 @@
   };
   RAG.jobLabel = (status) => STATUS_LABEL[status] || status;
 
+  /**
+   * Paint a job progress block. Containers opt into fields with data-progress-*.
+   * Unknown progress uses an indeterminate animation instead of a fake percentage.
+   */
+  RAG.paintProgress = function (root, job) {
+    if (!root || !job) return;
+    const track = root.querySelector("[data-progress-track]");
+    const bar = root.querySelector("[data-progress-bar]");
+    const status = root.querySelector("[data-progress-status]");
+    const percent = root.querySelector("[data-progress-percent]");
+    const message = root.querySelector("[data-progress-message]");
+    const jobStatus = job.status || "pending";
+    const finished = ["succeeded", "failed", "cancelled"].includes(jobStatus);
+    const determinate = job.progress_mode === "determinate";
+    const value = Math.max(0, Math.min(1, Number(job.progress) || 0));
+    const pct = Math.round(value * 100);
+
+    root.classList.toggle("is-indeterminate", !finished && !determinate);
+    ["pending", "running", "succeeded", "failed", "cancelled"].forEach((name) => {
+      root.classList.toggle(`is-${name}`, jobStatus === name);
+    });
+    if (status) {
+      status.textContent = RAG.jobLabel(jobStatus);
+      status.className = `job-status ${jobStatus}`;
+    }
+    if (message) message.textContent = job.error || job.message || "";
+    if (bar) {
+      if (determinate) {
+        bar.style.width = `${pct}%`;
+      } else if (finished) {
+        bar.style.width = "100%";
+      } else {
+        bar.style.removeProperty("width");
+      }
+    }
+    if (track) {
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      if (determinate) {
+        track.setAttribute("aria-valuenow", String(pct));
+        track.setAttribute("aria-valuetext", `${pct}% ${job.message || ""}`.trim());
+      } else {
+        track.removeAttribute("aria-valuenow");
+        track.setAttribute(
+          "aria-valuetext",
+          finished ? RAG.jobLabel(jobStatus) : "正在处理，具体进度未知"
+        );
+      }
+    }
+    if (percent) {
+      percent.textContent = determinate ? `${pct}%` : finished ? "—" : "处理中";
+    }
+  };
+
+  RAG.progressMarkup = function () {
+    return `<div class="job-progress hidden" data-job-progress>
+      <div class="job-progress-head">
+        <span class="job-status pending" data-progress-status>排队中</span>
+        <span class="job-progress-percent" data-progress-percent>处理中</span>
+      </div>
+      <div class="job-progress-track" data-progress-track>
+        <div class="job-progress-bar" data-progress-bar></div>
+      </div>
+      <div class="job-progress-message" data-progress-message aria-live="polite"></div>
+    </div>`;
+  };
+
   // 任务标题来自 tasks.yaml，不再在这里硬编码。
   const taskLabels = {};
   RAG.kindLabel = (kind) => taskLabels[kind] || kind || "任务";
@@ -253,10 +321,12 @@
     if (!drawer.root) return;
     drawer.root.classList.remove("hidden");
     drawer.title.textContent = title || "任务";
-    drawer.status.textContent = "排队中";
-    drawer.status.className = "job-status pending";
-    drawer.bar.style.width = "0%";
-    drawer.message.textContent = "";
+    RAG.paintProgress(drawer.root, {
+      status: "pending",
+      progress: 0,
+      progress_mode: "indeterminate",
+      message: "",
+    });
     drawer.log.textContent = "";
     drawer.cancel.disabled = false;
   }
@@ -277,8 +347,7 @@
     if (!drawer.root) return;
     drawer.status.textContent = RAG.jobLabel(job.status);
     drawer.status.className = `job-status ${job.status}`;
-    drawer.bar.style.width = `${Math.round((job.progress || 0) * 100)}%`;
-    drawer.message.textContent = job.error || job.message || "";
+    RAG.paintProgress(drawer.root, job);
     drawer.cancel.disabled = ["succeeded", "failed", "cancelled"].includes(job.status);
   }
 
@@ -328,7 +397,7 @@
       banner.status.className = `job-status ${job.status}`;
       banner.message.textContent = job.error || job.message || "";
     }
-    banner.bar.style.width = `${Math.round((job.progress || 0) * 100)}%`;
+    RAG.paintProgress(banner.root, job);
     banner.open.hidden = ["succeeded", "failed", "cancelled"].includes(job.status);
   }
   RAG.paintBanner = paintBanner;
@@ -409,14 +478,22 @@
         : "";
       // 用全局横幅提示服务端仍在跑的任务，不再自动弹出抽屉打断当前页面。
       paintBanner(health.active_job || null);
+      scheduleHealth(health.active_job ? 1000 : 5000);
     } catch (_err) {
       pill.textContent = "服务不可用";
       pill.className = "health-pill error";
       paintBanner(null);
+      scheduleHealth(5000);
     }
   }
 
   RAG.refreshHealth = refreshHealth;
+
+  let healthTimer = null;
+  function scheduleHealth(delay) {
+    clearTimeout(healthTimer);
+    healthTimer = setTimeout(refreshHealth, delay);
+  }
 
   document.addEventListener("DOMContentLoaded", () => {
     initDrawer();
@@ -425,7 +502,6 @@
       refreshHealth();
       RAG.loadFlowBar();
     });
-    setInterval(refreshHealth, 5000);
   });
 
   window.RAG = RAG;

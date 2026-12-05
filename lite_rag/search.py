@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from lite_rag import schema as schema_mod
-from lite_rag.config import resolve_path
+from common.config import resolve_path
 from lite_rag.meta import SearchFilter, public_meta
 from lite_rag.store import (
     bm25_path_for,

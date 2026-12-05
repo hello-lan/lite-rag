@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lite_rag.config import load_config, load_dotenv
+from common.config import load_config, load_dotenv
 
 log = logging.getLogger("common.agent")
 

@@ -82,6 +82,23 @@ class IngestPrecheckTests(unittest.TestCase):
             "entity",
         )
 
+    def test_precheck_reports_file_progress(self) -> None:
+        self.write("one.json", financial_meta(), [{"text": "正文"}])
+        self.write("two.json", financial_meta(), [{"text": "正文"}])
+        events: list[tuple[float, str]] = []
+        report = ingest.check_split_directory(
+            self.cfg,
+            self.directory,
+            "financial_report",
+            on_progress=lambda ratio, message: events.append((ratio, message)),
+        )
+
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(events[0][0], 0.0)
+        self.assertEqual(events[-1][0], 1.0)
+        self.assertIn("1/2", events[0][1])
+        self.assertIn("2/2", events[-1][1])
+
     def test_scope_mismatch_is_rejected(self) -> None:
         self.write("annual.json", financial_meta(), [{"text": "正文"}])
         report = ingest.check_split_directory(self.cfg, self.directory, "knowledge")
