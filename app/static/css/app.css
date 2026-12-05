@@ -2167,11 +2167,11 @@ button.danger:hover:not(:disabled) {
 .config-panel {
   display: flex;
   flex-direction: column;
-  width: min(760px, 100%);
-  max-height: min(86vh, 900px);
+  width: min(900px, 100%);
+  max-height: min(88vh, 920px);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34);
   overflow: hidden;
   animation: config-pop 0.18s ease-out;
@@ -2199,18 +2199,47 @@ button.danger:hover:not(:disabled) {
 
 .config-head {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 20px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 20px 14px;
   border-bottom: 1px solid var(--border);
 }
 
-.config-head .config-title {
-  font-weight: 650;
-  font-size: 14px;
+.config-heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.config-head .spacer,
+.config-head .config-title {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.config-subtitle {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.config-stage {
+  align-self: center;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.config-head [data-role="close"] {
+  flex: none;
+}
+
 .config-foot .spacer {
   flex: 1;
 }
@@ -2218,46 +2247,360 @@ button.danger:hover:not(:disabled) {
 .config-body {
   flex: 1;
   overflow: auto;
-  padding: 16px 20px 20px;
+  padding: 18px 20px 20px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
-.config-section {
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
+.config-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.config-section:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.config-section > h3 {
-  margin: 0 0 10px;
+.config-primary > h3,
+.config-section-title h3,
+.config-advanced-section h4 {
+  margin: 0;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 700;
 }
 
-.config-section-head {
+.config-field-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.config-field-row > label {
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.config-field-control {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.config-script-meta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.config-script-meta > span {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.config-script-meta code {
+  overflow-wrap: anywhere;
+}
+
+.config-script-status {
+  min-height: 17px;
+}
+
+.config-script-status.is-ok {
+  color: var(--ok);
+}
+
+.config-script-status.is-warning {
+  color: var(--warn);
+}
+
+.config-script-status.is-error {
+  color: var(--err);
+}
+
+.config-script-status.is-loading {
+  color: var(--accent);
+}
+
+.config-rescan-note {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  font-size: 12.5px;
+}
+
+.config-rescan-note > div:first-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.config-rescan-note span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.config-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.config-inline-actions button {
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.config-param-section {
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}
+
+.config-section-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.config-count,
+.config-warning-count {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.config-warning-count {
+  color: var(--warn);
+}
+
+.param-summary-head,
+.param-summary-row {
+  display: grid;
+  grid-template-columns:
+    minmax(150px, 1.1fr)
+    82px
+    minmax(120px, 0.9fr)
+    minmax(180px, 1.3fr);
   gap: 10px;
-  margin-bottom: 10px;
+  align-items: center;
 }
 
-.config-section-head > h3 {
+.param-summary-head {
+  padding: 0 12px 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.param-summary-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.param-summary-row {
+  min-height: 42px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.param-summary-row:last-child {
+  border-bottom: 0;
+}
+
+.param-summary-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+
+.param-summary-name > span:first-child {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.param-required-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.param-type-badge {
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.param-summary-default,
+.param-summary-help {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.param-summary-help {
+  color: var(--text);
+  opacity: 0.78;
+}
+
+.config-empty {
+  padding: 18px 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.config-scan-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.config-scan-warning button {
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.config-advanced {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.config-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.config-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.config-advanced > summary > span:first-child {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.config-advanced > summary b::before {
+  content: "▸";
+  display: inline-block;
+  width: 15px;
+  color: var(--muted);
+}
+
+.config-advanced[open] > summary b::before {
+  content: "▾";
+}
+
+.config-advanced > summary:hover {
+  background: var(--panel-2);
+}
+
+.config-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--panel-2) 45%, var(--panel));
+}
+
+.config-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.config-advanced-grid .field.full {
+  grid-column: 1 / -1;
+}
+
+.config-advanced-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.config-advanced-section h4 {
   margin: 0;
-  font-size: 13px;
-  font-weight: 650;
 }
 
-/* 只给直接堆叠在区块里的字段留间距；放进 grid 的字段靠 grid 的 gap，
-   这里再加 margin 会把同一行里第 2 个字段往下顶 10px，看起来就是没对齐。 */
-.config-section > .field + .field {
-  margin-top: 10px;
+.config-advanced-section p {
+  margin: 3px 0 0;
+}
+
+.config-parameter-editor-head {
+  align-items: flex-start;
+}
+
+.param-editor-head,
+.param-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(110px, 1.1fr)
+    92px
+    minmax(110px, 1fr)
+    minmax(110px, 1.15fr)
+    62px
+    54px
+    54px;
+  gap: 8px;
+}
+
+.param-editor-head {
+  padding: 0 11px 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.config-requires-field {
+  margin-top: 2px;
+}
+
+.config-danger-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
 }
 
 .config-body textarea {
@@ -2273,66 +2616,128 @@ button.danger:hover:not(:disabled) {
   background: var(--panel);
 }
 
+.config-footer-status {
+  min-height: 18px;
+}
+
+.config-footer-status.is-error {
+  color: var(--err);
+}
+
+.config-footer-status.is-warning {
+  color: var(--warn);
+}
+
 .param-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
 }
 
 .param-row {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: var(--panel-2);
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.param-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* 底部对齐 + 统一控件高度：同一行的 label 和输入框就都能对齐。 */
-  align-items: end;
-  gap: 8px 10px;
+.param-row:last-child {
+  border-bottom: 0;
 }
 
 .param-grid .field {
-  gap: 3px;
-}
-
-/* 只作用于字段自己的标题，别把里面的 * 号也涂成灰色。 */
-.param-grid .field > span {
-  font-size: 11.5px;
-  line-height: 1.3;
-  color: var(--muted);
+  gap: 0;
 }
 
 .param-grid input,
 .param-grid select {
-  height: 30px;
+  height: 31px;
   padding: 0 8px;
   font-size: 12.5px;
 }
 
-.param-foot {
-  display: flex;
+@media (min-width: 721px) {
+  .param-flag-field {
+    grid-column: 1;
+  }
+
+  .param-label-field {
+    grid-column: 2;
+  }
+
+  .param-type-field {
+    grid-column: 3;
+  }
+
+  .param-dynamic-field {
+    grid-column: 4;
+  }
+
+  .param-required {
+    grid-column: 5;
+  }
+
+  .param-more-toggle {
+    grid-column: 6;
+  }
+
+  .param-remove {
+    grid-column: 7;
+  }
+}
+
+.param-flag-field input[readonly] {
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+  cursor: default;
+}
+
+.param-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 5px;
 }
 
-.param-help {
-  flex: 1;
-  min-width: 160px;
+.param-required {
+  align-self: center;
+  min-height: 31px;
+  white-space: nowrap;
 }
 
-.param-foot button {
-  padding: 5px 12px;
-  font-size: 12px;
+.param-more-toggle,
+.param-remove {
+  height: 31px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.param-more {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(100px, 0.6fr);
+  gap: 8px 12px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.param-help-field {
+  grid-column: 1 / -1;
+}
+
+.param-more .check {
+  align-self: end;
+  min-height: 31px;
 }
 
 .param-hint {
+  grid-column: 1 / -1;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--muted);
@@ -2347,6 +2752,7 @@ button.danger:hover:not(:disabled) {
 }
 
 .param-preview {
+  grid-column: 1 / -1;
   font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
   font-size: 11.5px;
   line-height: 1.45;
@@ -2375,16 +2781,86 @@ button.danger:hover:not(:disabled) {
     max-height: 92vh;
   }
 
+  .config-head {
+    padding: 13px 14px 12px;
+  }
+
+  .config-subtitle,
+  .config-stage {
+    display: none;
+  }
+
+  .config-body {
+    padding: 14px;
+  }
+
+  .config-field-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+
+  .config-field-row > label {
+    padding-top: 0;
+  }
+
+  .config-rescan-note {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .config-advanced > summary > span:first-child {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .config-advanced-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .param-summary-head {
+    display: none;
+  }
+
+  .param-summary-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+  }
+
+  .param-summary-default {
+    grid-column: 1;
+  }
+
+  .param-summary-help {
+    grid-column: 1 / -1;
+  }
+
+  .param-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .param-editor-head {
+    display: none;
+  }
+
+  .param-more {
+    grid-template-columns: 1fr;
+  }
+
+  .param-help-field {
+    grid-column: 1;
+  }
+
+  .config-parameter-editor-head {
+    flex-direction: column;
+  }
+
   .directory-body {
     padding: 12px;
   }
 
   .directory-list {
     max-height: 52vh;
-  }
-
-  .param-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .task-actions [data-hint] {

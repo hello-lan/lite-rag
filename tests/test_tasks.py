@@ -57,6 +57,19 @@ class ArgvTests(unittest.TestCase):
         argv = tasks_mod.build_argv(task, {"target": "600519"})
         self.assertEqual(argv[-3:], ["--type", "annual", "600519"])
 
+    def test_file_path_is_passed_unchanged(self) -> None:
+        task = make_task(
+            params={
+                "pdf": {
+                    "label": "PDF",
+                    "type": "file_path",
+                    "flag": "--pdf",
+                }
+            }
+        )
+        argv = tasks_mod.build_argv(task, {"pdf": "corpus/example.pdf"})
+        self.assertEqual(argv[-2:], ["--pdf", "corpus/example.pdf"])
+
     def test_unknown_param_is_rejected(self) -> None:
         task = make_task(params={"codes": {"label": "代码", "type": "codes", "flag": "--code"}})
         with self.assertRaises(tasks_mod.TaskError):
@@ -300,6 +313,14 @@ parser.add_argument("pdfs", nargs="*")
     def test_dest_overrides_name(self) -> None:
         params, _ = self.scan('parser.add_argument("--type", dest="report_type")')
         self.assertIn("report_type", params)
+
+    def test_path_type_prefills_file_path_with_ambiguity_warning(self) -> None:
+        params, warnings = self.scan('parser.add_argument("--pdf", type=Path)')
+        self.assertEqual(params["pdf"]["type"], "file_path")
+        self.assertTrue(any("文件还是目录" in item for item in warnings))
+
+        params, _ = self.scan('parser.add_argument("--pdf", type=pathlib.Path)')
+        self.assertEqual(params["pdf"]["type"], "file_path")
 
     def test_project_script_and_guards(self) -> None:
         result = tasks_mod.inspect_script("scripts/split_annual_reports.py")

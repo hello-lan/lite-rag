@@ -14,6 +14,7 @@
     bool: "开关",
     codes: "代码列表",
     enum: "枚举",
+    file_path: "文件路径",
   };
 
   function fieldId(task, param) {
@@ -38,6 +39,13 @@
       control = `<select id="${id}" data-param="${RAG.escape(param.name)}" data-type="enum">
           <option value="">不指定</option>${options}
         </select>`;
+    } else if (param.type === "file_path") {
+      control = `<div class="path-input-row">
+          <input id="${id}" type="text" placeholder="项目内文件路径"
+            data-param="${RAG.escape(param.name)}" data-type="file_path"
+            value="${RAG.escape(param.default ?? "")}">
+          <button type="button" data-browse-file>选择文件…</button>
+        </div>`;
     } else if (param.type === "int" || param.type === "float") {
       const min = param.min === null || param.min === undefined ? "" : ` min="${param.min}"`;
       const max = param.max === null || param.max === undefined ? "" : ` max="${param.max}"`;
@@ -51,7 +59,7 @@
         param.name
       )}" data-type="${RAG.escape(param.type)}" value="${RAG.escape(param.default ?? "")}">`;
     }
-    return `<div class="field">
+    return `<div class="field${param.type === "file_path" ? " full" : ""}">
         <label for="${id}">${RAG.escape(param.label)}${required}</label>
         ${control}${help}
       </div>`;
@@ -442,6 +450,21 @@
         ${edit}
         <span class="muted small" data-hint>${counts}</span>
       </div>`;
+    card.querySelectorAll("[data-browse-file]").forEach((browseButton) => {
+      browseButton.addEventListener("click", () => {
+        const input = browseButton
+          .closest(".path-input-row")
+          .querySelector("input[data-param]");
+        if (typeof RAG.openFilePicker !== "function") {
+          RAG.toast("文件选择器脚本没有加载，请刷新页面", "error");
+          return;
+        }
+        RAG.openFilePicker(input.value.trim(), (selected) => {
+          input.value = selected;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      });
+    });
     const hint = card.querySelector("[data-hint]");
     const button = card.querySelector("[data-run]");
     const editButton = card.querySelector("[data-edit]");

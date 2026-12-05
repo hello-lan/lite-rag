@@ -32,7 +32,7 @@ from lite_rag.config import ROOT, log, resolve_path
 DEFAULT_TASKS_PATH = "tasks.yaml"
 # 页面写入的任务放这里，加载时叠加在 tasks.yaml 之上；内置任务不会被覆盖。
 LOCAL_TASKS_PATH = "tasks.local.yaml"
-PARAM_TYPES = ("text", "int", "float", "bool", "codes", "enum")
+PARAM_TYPES = ("text", "int", "float", "bool", "codes", "enum", "file_path")
 TASK_KINDS = ("script", "builtin")
 SCRIPT_ROOTS = ("scripts", "tools")
 BUILTINS = ("upload", "ingest", "reembed", "schema_apply")
@@ -469,6 +469,15 @@ def _arg_type(node: ast.AST | None) -> str:
             return "int"
         if node.id == "float":
             return "float"
+        if node.id == "Path":
+            return "file_path"
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "Path"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "pathlib"
+    ):
+        return "file_path"
     return "text"
 
 
@@ -543,8 +552,10 @@ def _collect_call(
     if isinstance(help_text, str) and help_text:
         entry["help"] = help_text
 
-    if "nargs" in kwargs and entry["type"] == "text":
-        warnings.append(f"{name} 有 nargs，参数类型请手动确认")
+    if "nargs" in kwargs:
+        warnings.append(f"{name} 有 nargs，参数可能需要多个值，请确认类型和传参方式")
+    elif entry["type"] == "file_path":
+        warnings.append(f"{name} 使用 Path，无法判断是文件还是目录，已按文件路径预填")
 
     if name in params:
         warnings.append(f"{name} 重复定义，保留第一次出现的结果")

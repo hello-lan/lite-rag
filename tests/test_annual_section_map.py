@@ -96,6 +96,7 @@ class AnnualSectionMapTests(unittest.TestCase):
         self.assertEqual(map_section(("1、合并资产负债表",)), "financials")
         self.assertEqual(map_section(("合并资产负债表",)), "financials")
         self.assertEqual(map_section(("四、其他",)), "other")
+        self.assertEqual(map_section(("第九节 其他报送数据",)), "other")
         # 仅当去编号后恰为「其他」；「其他说明」等仍不映射。
         self.assertEqual(map_section(("五、其他说明",)), "")
         self.assertEqual(

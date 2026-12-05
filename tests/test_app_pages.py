@@ -42,6 +42,44 @@ class PageCacheTests(unittest.TestCase):
         picker_expected = hashlib.sha256(picker_target.read_bytes()).hexdigest()[:16]
         self.assertEqual(picker.group(1), picker_expected)
 
+        file_picker = re.search(
+            r"/static/js/file-picker\.js\?v=([0-9a-f]+)", response.text
+        )
+        self.assertIsNotNone(file_picker)
+        file_picker_target = (
+            Path(__file__).resolve().parent.parent
+            / "app/static/js/file-picker.js"
+        )
+        file_picker_expected = hashlib.sha256(
+            file_picker_target.read_bytes()
+        ).hexdigest()[:16]
+        self.assertEqual(file_picker.group(1), file_picker_expected)
+
+    def test_corpus_prepare_loads_file_picker(self) -> None:
+        response = self.client.get("/corpus-prepare")
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(response.text, r"/static/js/file-picker\.js\?v=[0-9a-f]+")
+
+    def test_corpus_task_config_uses_progressive_panel(self) -> None:
+        response = self.client.get("/corpus-prepare")
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(response.text, r"/static/js/task-config\.js\?v=[0-9a-f]+")
+
+        source = (
+            Path(__file__).resolve().parent.parent
+            / "app/static/js/task-config.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn('data-role="param-summary"', source)
+        self.assertIn('class="config-advanced"', source)
+        self.assertIn("高级设置", source)
+        self.assertIn("/api/scripts/inspect", source)
+        self.assertIn('readonly aria-readonly="true"', source)
+        self.assertLess(
+            source.index("<span>命令行参数</span>"),
+            source.index("<span>显示名</span>"),
+        )
+        self.assertNotIn("扫描参数并预填", source)
+
     def test_index_page_contains_guided_workbench(self) -> None:
         response = self.client.get("/index-build")
         self.assertEqual(response.status_code, 200)

@@ -115,6 +115,13 @@ tasks:
     params:
       codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
       dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
+      outline_strategy: {label: 目录定位策略, type: enum, flag: --outline-strategy,
+                         values: [auto, bookmark, toc, search], default: auto}
+      outline_only:  {label: 只检查目录, type: bool, flag: --outline-only}
+      llm:           {label: 用模型补标题, type: bool, flag: --llm}
+      allow_fulltext_fallback: {label: 允许全文回退, type: bool, flag: --allow-fulltext-fallback}
+      force:         {label: 强制重跑, type: bool, flag: --force}
+      skip_duplicate_pdfs: {label: 跳过重复 PDF, type: bool, flag: --skip-duplicate-pdfs}
     inputs:  [corpus/01_raw/annual_reports/**/*.pdf]
     outputs: [corpus/03_splited/annual_reports/**/*.json]
 ```
@@ -161,6 +168,37 @@ python scripts/crawl_qa.py --code 600519
 python scripts/crawl_qa.py --code 000001
 python scripts/crawl_qa.py --code 600519 --output corpus/02_processed/investor_materials/ir_qa
 ```
+
+## 年报 PDF 预切割
+
+年报脚本先按 PDF 书签定位；书签缺失或不完整时，再融合目录页的 GOTO 链接和正文标题搜索。`auto` 会合并所有本地证据，`bookmark`、`toc`、`search` 可分别强制单一策略。
+
+```powershell
+# 只生成目录清单，不写正式切分 JSON
+python scripts/split_annual_reports.py --code 600519 --outline-only --dump-segments
+
+# 目录信息不足时，只把本地候选标题行交给模型
+python scripts/split_annual_reports.py --code 600519 --llm
+```
+
+每份 PDF 的中间目录会生成 `outline.json`，其中每个锚点都有页码、起止行号、标题路径、识别来源和置信度。使用 `--outline-only` 或 `--dump-segments` 时还会生成 `lines.jsonl`，可按全文行号检查标题。正式切分仍写到 `corpus/03_splited/annual_reports/`，JSON 字段不变；split 标记升级为 `annual-outline-v6`，重跑后需要执行 `ingest-split`。
+
+默认严格模式下列表覆盖不足、标题冲突或一级章节无法映射时不会覆盖已有正式 JSON，而会写到 `outline.error.json` 供排查。可在 `<年报名>/outline.override.yaml` 中放人工锚点，也可用 `--override` 指定文件：
+
+```yaml
+anchors:
+  - title: 第三节 管理层讨论与分析
+    level: 1
+    page: 24
+    y: 78
+  - title: 一、主营业务分析
+    level: 2
+    line: 1320
+```
+
+页码和行号都是 1-based。只有显式传 `--allow-fulltext-fallback` 才会在目录完全不可用时整篇滑窗；扫描版 PDF 当前不做 OCR。
+
+脚本会把 PDF SHA-256、override、目录策略和切分参数写入 `outline.json`。输入和产物未变化时直接跳过；需要强制重建时传 `--force`。同一批存在字节完全相同的 PDF 时，可传 `--skip-duplicate-pdfs` 只保留第一份。
 
 ## 入库（只导入已切分 JSON）
 

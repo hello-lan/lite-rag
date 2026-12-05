@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import AppState
-from app.services import directories, explorer, uploader
+from app.services import directories, explorer, files, uploader
 from lite_rag import schema as schema_mod
 from lite_rag import tasks as tasks_mod
 from lite_rag.config import resolve_path
@@ -233,6 +233,15 @@ def build_pipeline_router(state: AppState) -> APIRouter:
     ) -> dict[str, Any]:
         try:
             return directories.list_import_directories(state.cfg, path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.get("/files")
+    def project_files(
+        path: str = Query(default="", description="项目内的文件或目录路径")
+    ) -> dict[str, Any]:
+        try:
+            return files.list_project_files(state.cfg, path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

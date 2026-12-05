@@ -100,6 +100,29 @@ class TaskApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(self.local.is_file())
 
+    def test_file_path_param_round_trips(self) -> None:
+        response = self.client.post(
+            "/api/tasks",
+            json=payload(
+                params=[
+                    {
+                        "name": "pdf",
+                        "label": "PDF 文件",
+                        "type": "file_path",
+                        "flag": "--pdf",
+                        "required": True,
+                        "repeat": False,
+                        "values": [],
+                        "default": "corpus/example.pdf",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        param = response.json()["params"][0]
+        self.assertEqual(param["type"], "file_path")
+        self.assertEqual(param["default"], "corpus/example.pdf")
+
     def test_builtin_override_is_rejected(self) -> None:
         response = self.client.post(
             "/api/tasks",
@@ -194,6 +217,41 @@ class TaskApiTests(unittest.TestCase):
         response = self.client.get("/api/ingest/directories", params={"path": "app"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("只能访问导入目录", response.text)
+
+    def test_project_file_picker_lists_files_and_directories(self) -> None:
+        response = self.client.get("/api/files")
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["root"], ".")
+        self.assertEqual(data["path"], ".")
+        self.assertIsNone(data["parent"])
+        entries = data["entries"]
+        by_name = {item["name"]: item for item in entries}
+        self.assertEqual(by_name["corpus"]["kind"], "directory")
+        self.assertEqual(by_name["config.yaml"]["kind"], "file")
+        self.assertNotIn(".env", by_name)
+        kinds = [item["kind"] for item in entries]
+        if "file" in kinds and "directory" in kinds:
+            self.assertLess(kinds.index("directory"), kinds.index("file"))
+
+    def test_project_file_picker_selects_existing_file(self) -> None:
+        response = self.client.get("/api/files", params={"path": "config.yaml"})
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["path"], ".")
+        self.assertEqual(data["selected"], "config.yaml")
+        self.assertIn(
+            "config.yaml",
+            [item["path"] for item in data["entries"] if item["kind"] == "file"],
+        )
+
+    def test_project_file_picker_rejects_outside_and_hidden_paths(self) -> None:
+        outside = self.client.get("/api/files", params={"path": "../"})
+        self.assertEqual(outside.status_code, 400)
+        self.assertIn("项目根目录", outside.text)
+
+        hidden = self.client.get("/api/files", params={"path": ".env"})
+        self.assertEqual(hidden.status_code, 400)
 
 
 if __name__ == "__main__":

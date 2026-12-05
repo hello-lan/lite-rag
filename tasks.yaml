@@ -4,7 +4,7 @@
 #       builtin = 由程序内置实现，见 builtin
 # stage: 页面分组，prepare = 语料准备，index = 向量化入库
 # params: 页面表单与 CLI 共用的参数定义
-#   type: text | int | float | bool | codes | enum
+#   type: text | int | float | bool | codes | enum | file_path
 #   flag: 命令行参数名，例如 --stock。bool 只拼 flag 本身（不接值），
 #         其余类型拼成 flag 值；留空时值作为位置参数追加在命令末尾
 #   repeat: true 时每个值追加一次 flag（只对 codes 有效）
@@ -60,6 +60,13 @@ tasks:
     params:
       codes:         {label: 只处理这些代码, type: codes, flag: --code, repeat: true}
       dump_segments: {label: 导出中间段, type: bool, flag: --dump-segments}
+      outline_strategy: {label: 目录定位策略, type: enum, flag: --outline-strategy,
+                         values: [auto, bookmark, toc, search], default: auto}
+      outline_only:  {label: 只检查目录, type: bool, flag: --outline-only}
+      llm:           {label: 用模型补标题, type: bool, flag: --llm}
+      allow_fulltext_fallback: {label: 允许全文回退, type: bool, flag: --allow-fulltext-fallback}
+      force:         {label: 强制重跑, type: bool, flag: --force}
+      skip_duplicate_pdfs: {label: 跳过重复 PDF, type: bool, flag: --skip-duplicate-pdfs}
     inputs:  [corpus/01_raw/annual_reports/**/*.pdf]
     outputs: [corpus/03_splited/annual_reports/**/*.json]
     requires: [download_annual, upload_pdf]
